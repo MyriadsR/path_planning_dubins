@@ -1,0 +1,2 @@
+D:\tool\mingw64\bin\ar.exe qc libchk_dubins_collision.a CMakeFiles/chk_dubins_collision.dir/src/chk_dubins_collision.c.obj CMakeFiles/chk_dubins_collision.dir/C_/Users/Lenovo/Desktop/graduate/code/project/path_plan/src/math_help/src/math_help.c.obj CMakeFiles/chk_dubins_collision.dir/C_/Users/Lenovo/Desktop/graduate/code/project/path_plan/src/dubins_curve/src/dubins_curve.c.obj
+D:\tool\mingw64\bin\ranlib.exe libchk_dubins_collision.a

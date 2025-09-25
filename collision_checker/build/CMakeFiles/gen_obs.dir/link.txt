@@ -1,0 +1,2 @@
+D:\tool\mingw64\bin\ar.exe qc libgen_obs.a CMakeFiles/gen_obs.dir/src/gen_obs.c.obj
+D:\tool\mingw64\bin\ranlib.exe libgen_obs.a

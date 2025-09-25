@@ -1,0 +1,2 @@
+D:\tool\mingw64\bin\ar.exe qc libchk_arc_poly_collision.a CMakeFiles/chk_arc_poly_collision.dir/src/chk_arc_poly_collision.c.obj CMakeFiles/chk_arc_poly_collision.dir/C_/Users/Lenovo/Desktop/graduate/code/project/path_plan/src/math_help/src/math_help.c.obj
+D:\tool\mingw64\bin\ranlib.exe libchk_arc_poly_collision.a

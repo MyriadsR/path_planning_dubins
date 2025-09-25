@@ -1,0 +1,2 @@
+D:\tool\mingw64\bin\ar.exe qc libmath_help.a CMakeFiles/math_help.dir/src/math_help.c.obj
+D:\tool\mingw64\bin\ranlib.exe libmath_help.a

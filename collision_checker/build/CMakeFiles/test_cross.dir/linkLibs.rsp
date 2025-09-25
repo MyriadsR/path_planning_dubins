@@ -1,0 +1,1 @@
+ libchk_line_exp_collision.a libchk_arc_poly_collision.a libchk_dubins_collision.a libchk_cross_collision.a -lkernel32 -luser32 -lgdi32 -lwinspool -lshell32 -lole32 -loleaut32 -luuid -lcomdlg32 -ladvapi32 
