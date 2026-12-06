@@ -37,6 +37,98 @@ static void crossings(void)
     CHECK(check_route_pair("missing_file","cross_b.txt",1,&minimum) == -1);
 }
 
+typedef struct {
+    const double (*points)[3];
+    int n, index;
+    double x, y, vx, vy, next;
+} Motion;
+
+/* Parameterize each sampled polyline by distance traveled at unit speed.
+   An aircraft remains at its destination after its last edge. */
+static void next_edge(Motion *m, double now)
+{
+    while (m->index < m->n-1) {
+        const double *a = m->points[m->index++], *b = m->points[m->index];
+        m->x = a[0];
+        m->y = a[1];
+        double dx = b[0]-a[0], dy = b[1]-a[1], length = hypot(dx,dy);
+        if (now+length <= now) continue;
+        m->vx = dx/length;
+        m->vy = dy/length;
+        m->next = now+length;
+        return;
+    }
+    m->x = m->points[m->n-1][0];
+    m->y = m->points[m->n-1][1];
+    m->vx = m->vy = 0;
+    m->next = INFINITY;
+}
+
+static int scalar_pair(const double first[][3], int na, const double second[][3], int nb,
+    double radius, double *minimum)
+{
+    Motion m[] = {{.points=first,.n=na},{.points=second,.n=nb}};
+    int conflicts = 0;
+    *minimum = DBL_MAX;
+    double now = 0;
+    next_edge(&m[0],now);
+    next_edge(&m[1],now);
+    for (;;) {
+        double end = fmin(m[0].next,m[1].next);
+        double duration = isfinite(end) ? end-now : 0;
+        double dx = m[0].x-m[1].x, dy = m[0].y-m[1].y;
+        double vx = m[0].vx-m[1].vx, vy = m[0].vy-m[1].vy;
+        double speed2 = vx*vx+vy*vy;
+        double t = speed2 ? fmax(0,fmin(duration,-(dx*vx+dy*vy)/speed2)) : 0;
+        double a[1][3] = {{m[0].x+t*m[0].vx,m[0].y+t*m[0].vy,0}};
+        double b[1][3] = {{m[1].x+t*m[1].vx,m[1].y+t*m[1].vy,0}};
+        double distance = hypot(a[0][0]-b[0][0],a[0][1]-b[0][1]);
+        *minimum = fmin(*minimum,distance);
+        conflicts += distance <= radius;
+        if (!isfinite(end)) break;
+        for (int j = 0; j < 2; ++j) {
+            if (m[j].next == end) next_edge(&m[j],end);
+            else {
+                m[j].x += duration*m[j].vx;
+                m[j].y += duration*m[j].vy;
+            }
+        }
+        now = end;
+    }
+    return conflicts;
+}
+
+static void trajectory_differential(void)
+{
+    double a[133][3] = {{0}}, b[101][3] = {{0}};
+    srand(253);
+    for (int run = 0; run < 1200; ++run) {
+        int na = 1+rand()%133, nb = 1+rand()%101;
+        b[0][0] = run%4 ? 1 : 50;
+        for (int k = 0; k < 2; ++k) {
+            double (*p)[3] = k ? b : a;
+            for (int i = 1; i < (k ? nb : na); ++i) {
+                memcpy(p[i],p[i-1],sizeof(p[i]));
+                if (i%9) {
+                    p[i][0] += ((rand()%100)-49)*.031;
+                    p[i][1] += k && run%3 ? .8 : ((rand()%100)-49)*.021;
+                }
+            }
+        }
+        double radius = run%8, ref, actual;
+        int conflicts = scalar_pair(a,na,b,nb,radius,&ref);
+        CHECK(check_trajectory_pair(a,na,b,nb,radius,&actual) == conflicts && actual == ref);
+        conflicts = scalar_pair(a,na,b,nb,ref,&actual);
+        CHECK(check_trajectory_pair(a,na,b,nb,ref,&actual) == conflicts && actual == ref);
+    }
+    double minimum, x[][3] = {{-4,0,0},{4,0,0}}, y[][3] = {{0,-4,0},{0,4,0}};
+    CHECK(check_trajectory_pair(x,2,y,2,0,&minimum) == 1 && minimum == 0);
+    CHECK(check_trajectory_pair(x,1,x,1,0,&minimum) == 1 && minimum == 0);
+    CHECK(check_trajectory_pair(x,0,y,2,0,&minimum) == -1);
+    CHECK(check_trajectory_pair(x,2,y,2,-1,&minimum) == -1);
+    printf("1200 trajectory pairs, two radii each: exact minima and interval counts matched\n");
+}
+
 static void verify_group(const char *obs)
 {
     int edges[] = {4,4,4,4,4,4};
@@ -108,6 +200,7 @@ int main(int argc, char **argv)
     CHECK(argc >= 2);
     if (!strcmp(argv[1],"allocation")) allocation();
     else if (!strcmp(argv[1],"crossings")) crossings();
+    else if (!strcmp(argv[1],"pair")) trajectory_differential();
     else if (!strcmp(argv[1],"paper")) { CHECK(argc == 3); verify_paper(atof(argv[2])); }
     else { CHECK(argc == 3); verify_group(argv[2]); }
     return 0;

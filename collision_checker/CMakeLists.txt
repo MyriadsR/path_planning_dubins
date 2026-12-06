@@ -6,6 +6,8 @@ endif()
 require_module(math_help math_help)
 
 add_library(collision_checker STATIC
+    src/safe_corridor.c
+    src/obstacle_set.c
     src/chk_line_exp_collision.c
     src/chk_arc_poly_collision.c
     src/chk_dubins_collision.c

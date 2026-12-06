@@ -43,6 +43,40 @@ static void nodes(void)
         CHECK(node == t);
     }
     CHECK(!get_path(t,"missing_directory/path.txt"));
+
+    /* Pruning: unobstructed zigzag collapses to exact 2-point straight line. */
+    Point zig[] = {{0,0,0},{3,4,0},{6,1,0},{10,5,0},{15,2,0},{20,0,0}};
+    int m = rrt_prune_path(zig,6,NULL,0,NULL,0,0,0,20,0,10,M_PI);
+    CHECK(m == 2 && zig[0].x == 0 && zig[0].y == 0 && zig[1].x == 20 && zig[1].y == 0);
+
+    /* Pruning around an obstacle removes redundant nodes, tightens corners,
+       and strictly preserves obstacle clearance and angle constraints. */
+    double box[1][MAX_VERTICES][2], mid[] = {10,5};
+    gen_rec_obs(box[0],4,4,mid);
+    Point detour[] = {{0,5,0},{3,8,0},{6,11,0},{10,12,0},{14,11,0},{17,8,0},{20,5,0}};
+    double orig_len = 0;
+    for (int i = 1; i < 7; ++i) orig_len += hypot(detour[i].x-detour[i-1].x,detour[i].y-detour[i-1].y);
+    int pm = rrt_prune_path(detour,7,box,1,edges,0.5,0.5,0,20,0,15,M_PI/2);
+    CHECK(pm >= 3 && pm <= 4);
+    CHECK(detour[0].x == 0 && detour[0].y == 5 && detour[pm-1].x == 20 && detour[pm-1].y == 5);
+    double pruned_len = 0;
+    for (int i = 1; i < pm; ++i) {
+        double seg[][2] = {{detour[i-1].x,detour[i-1].y},{detour[i].x,detour[i].y}};
+        CHECK(!chk_LR_line_exp_collision(seg,box,1,edges,0.5,0.5));
+        pruned_len += hypot(detour[i].x-detour[i-1].x,detour[i].y-detour[i-1].y);
+        if (i+1 < pm) {
+            double a1 = atan2(detour[i].y-detour[i-1].y,detour[i].x-detour[i-1].x);
+            double a2 = atan2(detour[i+1].y-detour[i].y,detour[i+1].x-detour[i].x);
+            CHECK(fabs(pi2pi(a2-a1)) <= M_PI/2 + 1e-12);
+        }
+    }
+    CHECK(pruned_len < orig_len - 2.0);
+
+    /* Unobstructed direct line-of-sight fast path in rrt_build_tree. */
+    Node direct_tree[MAX_NODES];
+    int dn = rrt_build_tree(direct_tree,MAX_NODES,(Node){0,0,NULL,0},(Node){20,10,NULL,0},
+                            NULL,0,NULL,0,0,3,0,20,0,15,M_PI/2,1);
+    CHECK(dn == 2 && direct_tree[1].parent == direct_tree);
 }
 
 static void search(int variant)

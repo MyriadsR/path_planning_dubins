@@ -14,16 +14,15 @@
 * ********************************************************
 */
 
-#include <collaboration.h>
+#include "route_internal.h"
 
-double plan_tolerance(const DubinsPlan *plan, int dir, double poly[][MAX_VERTICES][2],
-    int count, int edges[], double left, double right, double limit, double increment)
+double plan_tolerance_set(const DubinsPlan *plan, int dir, const ObstacleSet *set, double left, double right, double limit, double increment)
 {
     if (!plan || !isfinite(limit) || !isfinite(increment) || limit <= 0 || increment <= 0) return 0;
     const DubinsSegments *base = &plan->shortest;
     if ((dir != ELON_L && dir != ELON_R) ||
-        chk_segments_collision(base->mode,base->length,base->count,plan->curvature,
-                               plan->start,poly,count,edges,left,right)) return 0;
+        obstacle_set_chk_segments(set,base->mode,base->length,base->count,plan->curvature,
+                               plan->start,left,right)) return 0;
 
     /* For a semicircle insertion only straight/turn/straight moves.
        The prefix and suffix lie on the already checked shortest curve. */
@@ -46,11 +45,21 @@ double plan_tolerance(const DubinsPlan *plan, int dir, double poly[][MAX_VERTICE
         if (!dubins_extend(plan,length*plan->curvature,dir,&path)) break;
         int moved = semicircle && path.count != base->count;
         int first = moved ? turn_index+1 : 0;
-        if (chk_segments_collision(path.mode+first,path.length+first,moved ? 3 : path.count,
-            plan->curvature,moved ? insertion : plan->start,poly,count,edges,left,right)) break;
+        if (obstacle_set_chk_segments(set,path.mode+first,path.length+first,moved ? 3 : path.count,
+            plan->curvature,moved ? insertion : plan->start,left,right)) break;
         previous = length;
     }
     return previous;
+}
+
+double plan_tolerance(const DubinsPlan *plan, int dir, double poly[][MAX_VERTICES][2],
+    int count, int edges[], double left, double right, double limit, double increment)
+{
+    ObstacleSet set;
+    if (!obstacle_set_init(&set,poly,count,edges)) return 0;
+    double result = plan_tolerance_set(plan,dir,&set,left,right,limit,increment);
+    obstacle_set_free(&set);
+    return result;
 }
 
 double tolerance_elongation_dir(int type, double start[3], double goal[3], double k, double step,

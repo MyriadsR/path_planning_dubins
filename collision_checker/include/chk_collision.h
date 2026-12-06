@@ -91,6 +91,32 @@ typedef struct
     double sweep_angle; /* CCW radians. Zero-initialize Arc to infer sweep from endpoints. */
 } Arc;
 
+/* The set borrows the vertex and edge-count arrays. Keep them alive and
+   immutable until free. Initialize a fresh set, or free it before reusing it. */
+typedef struct {
+    double (*poly)[MAX_VERTICES][2];
+    const int *edges;
+    int count;
+    struct ObstacleCache *cache;
+} ObstacleSet;
+
+int obstacle_set_init(ObstacleSet *set, double poly[][MAX_VERTICES][2], int count, int edges[]);
+void obstacle_set_free(ObstacleSet *set);
+int obstacle_set_chk_line_exp(const ObstacleSet *set, double line[2][2], double left, double right);
+int obstacle_set_chk_capsule(const ObstacleSet *set, double line[2][2], double radius);
+void obstacle_set_side_clearances(const ObstacleSet *set, double line[2][2], double limit,
+    double *left_clear, double *right_clear);
+int obstacle_set_judge_elong_dir(const ObstacleSet *set, double line[2][2], double limit);
+int obstacle_set_chk_arc(const ObstacleSet *set, Arc arc, double exp_out, double exp_in);
+int obstacle_set_chk_segments(const ObstacleSet *set, const int mode[], const double length[], int n,
+    double curvature, const double start[], double left, double right);
+
+void chk_line_side_clearances(double line[2][2], double poly[][MAX_VERTICES][2], int count,
+    int edges[], double limit, double *left_clear, double *right_clear);
+int chk_line_capsule_collision(double line[2][2], double poly[][MAX_VERTICES][2], int count,
+    int edges[], double radius);
+
+
 /**
  * @brief 扩展圆弧与多边形线段碰撞检测
  * @author xzr 2025-01-26 

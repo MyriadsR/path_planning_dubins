@@ -217,11 +217,22 @@ void rewire_angle(Node* tree, int node_count, Node* new_node,
 int rrt_star_geo(Node start, Node goal, double poly[][MAX_VERTICES][2], int shape_count, int seg_counts[],
     double exp_left, double exp_right, const char *filename, double step, int xa, int xb, int ya, int yb, double angle);
 
+/* Prune redundant intermediate waypoints via optimal line-of-sight DP and
+   straighten remaining corners while preserving bounds, obstacle clearance
+   (left, right), and turn-angle limit. points[] is ordered start -> goal.
+   Returns the pruned waypoint count (0 on invalid input). */
+int rrt_prune_path(Point points[], int n, double poly[][MAX_VERTICES][2], int count, int edges[],
+    double left, double right, double xa, double xb, double ya, double yb, double angle);
+
 /* On success the goal is the final node. Every parent points into the caller's
    buffer. Capacity is 1..MAX_NODES. Zero means no complete path was found. */
 int rrt_build_tree(Node tree[], int capacity, Node start, Node goal, double poly[][MAX_VERTICES][2], int count, int edges[],
     double left, double right, double step, int xa, int xb, int ya, int yb,
     double angle, int optimize);
+
+int rrt_search_points(Node start, Node goal, const ObstacleSet *set,
+    double left, double right, Point forward[MAX_NODES], double step,
+    int xa, int xb, int ya, int yb, double angle, int optimize);
 
 int rrt_search(Node start, Node goal, double poly[][MAX_VERTICES][2], int count, int edges[],
     double left, double right, const char *filename, double step, int xa, int xb, int ya, int yb,

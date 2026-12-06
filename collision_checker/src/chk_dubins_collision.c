@@ -27,9 +27,8 @@ void NewPoseGet(int mode, double length, double curvature, const double pose[], 
     end[2] = yaw + angle;
 }
 
-int chk_segments_collision(const int mode[], const double length[], int n,
-    double curvature, const double start[], double poly[][MAX_VERTICES][2], int count,
-    int edges[], double left, double right)
+int obstacle_set_chk_segments(const ObstacleSet *set, const int mode[], const double length[], int n,
+    double curvature, const double start[], double left, double right)
 {
     if (!(curvature > 0) || !isfinite(curvature) || !start || !mode || !length || n < 1) return 1;
     double pose[3];
@@ -41,18 +40,26 @@ int chk_segments_collision(const int mode[], const double length[], int n,
         NewPoseGet(mode[i],length[i],curvature,pose,end);
         if (mode[i] == DUBINS_S) {
             double line[2][2] = {{pose[0],pose[1]},{end[0],end[1]}};
-            if (chk_LR_line_exp_collision(line,poly,count,edges,left,right)) return 1;
+            if (obstacle_set_chk_line_exp(set,line,left,right)) return 1;
         } else {
             int sign = mode[i] == DUBINS_L ? 1 : -1;
             double a = pose[2] - sign * M_PI/2;
             Arc arc = {pose[0] - sign*radius*sin(pose[2]), pose[1] + sign*radius*cos(pose[2]),
                        radius, sign > 0 ? a : a-length[i], sign > 0 ? a+length[i] : a, length[i]};
-            if (chk_arc_poly_collision(arc,poly,count,edges,sign > 0 ? right : left,
+            if (obstacle_set_chk_arc(set,arc,sign > 0 ? right : left,
                                        sign > 0 ? left : right)) return 1;
         }
         memcpy(pose,end,sizeof(pose));
     }
     return 0;
+}
+
+int chk_segments_collision(const int mode[], const double length[], int n,
+    double curvature, const double start[], double poly[][MAX_VERTICES][2], int count,
+    int edges[], double left, double right)
+{
+    ObstacleSet view = {poly,edges,count,NULL};
+    return obstacle_set_chk_segments(&view,mode,length,n,curvature,start,left,right);
 }
 
 int chk_dubins_collision(const int mode[3], const double length[3], double curvature,

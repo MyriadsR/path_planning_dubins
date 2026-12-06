@@ -14,7 +14,7 @@
 * ********************************************************
 */
 
-#include <rrt_planner.h>
+#include "rrt_internal.h"
 
 int chk_angle_range(Node *parent, Node *child, double angle)
 {
@@ -30,29 +30,35 @@ static double radius(int count)
     return count > 1 ? 80*sqrt(log(count)/count) : 0;
 }
 
-static int clear_edge(Node *a, Node *b, double poly[][MAX_VERTICES][2], int count,
-    int edges[], double left, double right, double angle)
+static int clear_edge(Node *a, Node *b, const ObstacleSet *set, double left, double right, double angle)
 {
     double line[2][2] = {{a->x,a->y},{b->x,b->y}};
-    return chk_angle_range(a,b,angle) && !chk_LR_line_exp_collision(line,poly,count,edges,left,right);
+    return chk_angle_range(a,b,angle) && !obstacle_set_chk_line_exp(set,line,left,right);
 }
 
-Node *nearest_in_neighborhood_angle(Node *tree, int n, Node next, double angle,
-    double poly[][MAX_VERTICES][2], int count, int edges[], double left, double right)
+Node *nearest_angle_set(Node *tree, int n, Node next, double angle,
+    const ObstacleSet *set, double left, double right)
 {
     if (n < 1) return NULL;
     Node *best = next.parent;
-    if (best && !clear_edge(best,&next,poly,count,edges,left,right,angle)) best = NULL;
+    if (best && !clear_edge(best,&next,set,left,right,angle)) best = NULL;
     double cost = best ? best->cost+hypot(best->x-next.x,best->y-next.y) : DBL_MAX;
     double r = radius(n);
     for (int i = 0; i < n; ++i) {
         double d = hypot(next.x-tree[i].x,next.y-tree[i].y);
-        if (d < r && tree[i].cost+d < cost && clear_edge(&tree[i],&next,poly,count,edges,left,right,angle)) {
+        if (d < r && tree[i].cost+d < cost && clear_edge(&tree[i],&next,set,left,right,angle)) {
             best = &tree[i];
             cost = tree[i].cost+d;
         }
     }
     return best;
+}
+
+Node *nearest_in_neighborhood_angle(Node *tree, int n, Node next, double angle,
+    double poly[][MAX_VERTICES][2], int count, int edges[], double left, double right)
+{
+    ObstacleSet set = {poly,edges,count,NULL};
+    return nearest_angle_set(tree,n,next,angle,&set,left,right);
 }
 
 static void update_descendants(Node *tree, int n, Node *parent)
@@ -71,8 +77,7 @@ static void update_descendants(Node *tree, int n, Node *parent)
     }
 }
 
-void rewire_angle(Node *tree, int n, Node *added, double poly[][MAX_VERTICES][2], int count,
-                  int edges[], double left, double right, double angle)
+void rewire_angle_set(Node *tree, int n, Node *added, const ObstacleSet *set, double left, double right, double angle)
 {
     if (!added || n < 2 || n > MAX_NODES) return;
     double r = radius(n);
@@ -80,7 +85,7 @@ void rewire_angle(Node *tree, int n, Node *added, double poly[][MAX_VERTICES][2]
         Node *node = &tree[i];
         double d = hypot(node->x-added->x,node->y-added->y), cost = added->cost+d;
         if (node == added || d >= r || cost >= node->cost ||
-            !clear_edge(added,node,poly,count,edges,left,right,angle)) continue;
+            !clear_edge(added,node,set,left,right,angle)) continue;
         /* Ancestors cannot improve in a tree with nonnegative edge costs. */
         Node proposed = *node;
         proposed.parent = added;
@@ -95,6 +100,13 @@ void rewire_angle(Node *tree, int n, Node *added, double poly[][MAX_VERTICES][2]
             update_descendants(tree,n,node);
         }
     }
+}
+
+void rewire_angle(Node *tree, int n, Node *added, double poly[][MAX_VERTICES][2], int count,
+                  int edges[], double left, double right, double angle)
+{
+    ObstacleSet set = {poly,edges,count,NULL};
+    rewire_angle_set(tree,n,added,&set,left,right,angle);
 }
 
 int rrt_star_geo(Node start, Node goal, double poly[][MAX_VERTICES][2], int count, int edges[],

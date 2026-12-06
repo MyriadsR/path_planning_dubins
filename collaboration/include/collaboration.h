@@ -51,5 +51,8 @@ double plan_tolerance(const DubinsPlan *plan, int dir, double poly[][MAX_VERTICE
 int water_fill(const double capacity[], int n, double request, double allocation[]);
 int synchronize_route(const Route *route, double target, double poly[][MAX_VERTICES][2], int count,
     int edges[], double left, double right, double step, const char *filename);
+/* Unit-speed XY polylines. The last arrival interval includes both stationary endpoints. */
+int check_trajectory_pair(const double a[][3], int na, const double b[][3], int nb,
+    double radius, double *minimum);
 int check_route_pair(const char *first, const char *second, double radius, double *minimum);
 #endif
