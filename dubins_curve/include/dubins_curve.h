@@ -23,13 +23,7 @@
 #include <string.h>
 #include <chk_collision.h>
 
-enum
-{
-    DUBINS_NONE = -1,
-    DUBINS_L = 0,
-    DUBINS_S = 1,
-    DUBINS_R = 2
-};
+
 
 enum
 {
@@ -56,6 +50,22 @@ typedef struct dubins_curve
     double goal[3];            // 目标点
     double step;            // 仿真步长
 } DubinsCurve;
+
+/* Segment lengths and interpolation step are in units of the turning radius. */
+typedef struct {
+    int count, mode[8];
+    double length[8];
+} DubinsSegments;
+
+typedef struct {
+    double start[3], goal[3], curvature, alpha, beta, distance, cost;
+    int type;
+    DubinsSegments shortest;
+} DubinsPlan;
+
+int dubins_plan(const double start[3], const double goal[3], double curvature, DubinsPlan *plan);
+int dubins_extend(const DubinsPlan *plan, double extra, int dir, DubinsSegments *path);
+int dubins_write(const DubinsPlan *plan, const DubinsSegments *path, double step, const char *filename);
 
 /**
  * @brief LSL
@@ -172,7 +182,8 @@ double Best_Curve(const double alpha, const double beta, const double dist, int 
 void NewPoseGet(const int mode, const double length, const double max_curv, const double init_pose[], double new_pose[]);
 
 /**
- * @brief 内插dubins路径点
+ * @brief Interpolate a path from x[0], y[0], yaw[0]. Return the number of points,
+ * or zero on invalid input/insufficient capacity (outputs are then untouched).
  * @author xzr 2025-02-12 
  * @param path_x 内插点x坐标
  * @param path_y 内插点y坐标
@@ -183,7 +194,7 @@ void NewPoseGet(const int mode, const double length, const double max_curv, cons
  * @param step 步长
  * @param max_curv 最大曲率
 */
-void InterpPath(double path_x[], double path_y[], double path_yaw[], const int mode[], int mode_l, double length[], double step, double max_curv);
+int InterpPath(double path_x[], double path_y[], double path_yaw[], const int mode[], int mode_l, const double length[], double step, double max_curv, int max_points);
 
 /**
  * @brief 将dubins坐标点转换到世界坐标系,并且将转换后的坐标写入output_elongation.txt
@@ -195,11 +206,11 @@ void InterpPath(double path_x[], double path_y[], double path_yaw[], const int m
  * @param sy 起始点与目标点相对y坐标
  * @param points_num 总坐标点数
  * @param theta dubins坐标系与世界坐标系相对旋转角度
- * @param best_cost dubins路径总长度
+ * @param best_cost Reserved for source compatibility.
  * @param max_curv 最大曲率
  * @param filename 要写入的文件名
 */
-void ConvertToWorld(double path_x[], double path_y[], double path_yaw[], double sx, double sy, 
+int ConvertToWorld(double path_x[], double path_y[], double path_yaw[], double sx, double sy,
     int points_num, double theta, double best_cost, double max_curv, const char *filename);
 
 /**
@@ -252,7 +263,7 @@ int elong_judge(double start[], double goal[], double max_curv);
  * @param l 需要增长的长度(注意要除以半径r)
  * @param filename 要写入的文件名
 */
-void Dubins_Elongation(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
+int Dubins_Elongation(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
 
 /**
  * @brief dubins路径增长(根据左右扩展空间大小进行增长)
@@ -266,7 +277,7 @@ void Dubins_Elongation(double start[3], double goal[3], double max_curv, double 
  * @param filename 要写入的文件名
  * @param elon_dir 增长方向
 */
-void Dubins_Elongation_Dir(double start[3], double goal[3], double max_curv, double step, 
+int Dubins_Elongation_Dir(double start[3], double goal[3], double max_curv, double step,
                         double l, const char *filename, int elon_dir);
 
 /**
@@ -279,7 +290,7 @@ void Dubins_Elongation_Dir(double start[3], double goal[3], double max_curv, dou
  * @param l 需要增长的路径
  * @param filename 要写入的文件名
 */
-void elong_ccc(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
+int elong_ccc(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
 
 /**
  * @brief o1类型路径增长
@@ -291,7 +302,7 @@ void elong_ccc(double start[3], double goal[3], double max_curv, double step, do
  * @param l 需要增长的路径
  * @param filename 要写入的文件名
 */
-void elong_o1(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
+int elong_o1(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
 
 /**
  * @brief o2类型路径增长
@@ -303,7 +314,7 @@ void elong_o1(double start[3], double goal[3], double max_curv, double step, dou
  * @param l 需要增长的路径
  * @param filename 要写入的文件名
 */
-void elong_o2(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
+int elong_o2(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
 
 /**
  * @brief o3类型路径增长
@@ -315,7 +326,7 @@ void elong_o2(double start[3], double goal[3], double max_curv, double step, dou
  * @param l 需要增长的路径
  * @param filename 要写入的文件名
 */
-void elong_o3(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
+int elong_o3(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
 
 /**
  * @brief o3类型路径增长(根据安全空间不同选择方向)
@@ -328,7 +339,7 @@ void elong_o3(double start[3], double goal[3], double max_curv, double step, dou
  * @param filename 要写入的文件名
  * @param elon_dir 增长方向
 */
-void elong_o3_dir(double start[3], double goal[3], double max_curv, double step, 
+int elong_o3_dir(double start[3], double goal[3], double max_curv, double step,
                 double l, const char *filename, int elon_dir);
 
 /**
@@ -341,7 +352,7 @@ void elong_o3_dir(double start[3], double goal[3], double max_curv, double step,
  * @param l 需要增长的路径
  * @param filename 要写入的文件名
 */
-void elong_o4(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
+int elong_o4(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
 
 /**
  * @brief o5类型路径增长
@@ -353,7 +364,7 @@ void elong_o4(double start[3], double goal[3], double max_curv, double step, dou
  * @param l 需要增长的路径
  * @param filename 要写入的文件名
 */
-void elong_o5(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
+int elong_o5(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
 
 /**
  * @brief o6类型路径增长
@@ -365,7 +376,7 @@ void elong_o5(double start[3], double goal[3], double max_curv, double step, dou
  * @param l 需要增长的路径
  * @param filename 要写入的文件名
 */
-void elong_o6(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
+int elong_o6(double start[3], double goal[3], double max_curv, double step, double l, const char *filename);
 
 /**
  * @brief 寻找o6中的最小路径
@@ -377,6 +388,7 @@ void elong_o6(double start[3], double goal[3], double max_curv, double step, dou
  * @param max_curv 最大曲率
  * @return min_cost l2长度
  */
+/* Normalized threshold, or DBL_MAX on failure. */
 double min_curv(double start[], double goal[], int min_mode[], double min_length[], double max_curv);
 
 #endif

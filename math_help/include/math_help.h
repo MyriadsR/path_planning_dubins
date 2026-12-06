@@ -22,7 +22,9 @@
 #include <limits.h>
 #include <stdio.h>
 
+#ifndef M_PI
 #define M_PI 3.14159265358979323846
+#endif
 
 // 定义一个point
 typedef struct 
@@ -92,9 +94,10 @@ void compute_perpendicular_vector(double line[2][2], double per_vec[2]);
  * @brief 将存储的坐标数组反过来
  * @author xzr 2025-01-16 
  * @param old 原来的文件
- * @param new 新存储的文件
+ * @param dst 新存储的文件
 */
-void reverse(FILE *old, FILE *new);
+/* Both streams remain owned by the caller. Returns 1 on success. */
+int reverse(FILE *old, FILE *dst);
 
 /**
  * @brief 交换两个数
@@ -121,5 +124,9 @@ double sum(double arry[], int n);
  * @return 路径总长度
 */
 double cal_length(const double a[][3], const int len);
+
+/* Read two or three finite coordinates per point. Caller frees *points.
+   Returns the point count, or -1 on a file, format or allocation error. */
+int read_points(const char *filename, int columns, double (**points)[3]);
 
 #endif

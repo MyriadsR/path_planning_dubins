@@ -1,51 +1,20 @@
 #include <chk_collision.h>
 
-int main()
+int main(int argc, char **argv)
 {
-    double points1[MAX_POINTS][3], points2[MAX_POINTS][3];
-    memset(points1, 0.0, sizeof(points1));
-    memset(points2, 0.0, sizeof(points2));
-
-    FILE *file1, *file2;
-    file1 = fopen("../../collaboration/bin/rrt_elongation1.txt", "r");
-    file2 = fopen("../../collaboration/bin/rrt_elongation2.txt", "r");
-    int count1 = 0;
-    int count2 = 0;
-
-    // 读取文件内容到数组
-    while (fscanf(file1, "%lf %lf %lf", &points1[count1][0], &points1[count1][1], &points1[count1][2]) == 3)
-    {
-        count1++;
-        if (count1 >= MAX_POINTS)
-        {
-            printf("Exceeding the maximum range!\n");
-            break; // 防止数组越界
-        }
+    const char *first = argc > 1 ? argv[1] : "rrt_elongation1.txt";
+    const char *second = argc > 2 ? argv[2] : "rrt_elongation2.txt";
+    const char *output = argc > 3 ? argv[3] : "cross_point.txt";
+    double (*a)[3] = NULL, (*b)[3] = NULL;
+    int na = read_points(first,3,&a), nb = read_points(second,3,&b);
+    int conflicts = -1;
+    if (na > 0 && nb > 0) {
+        FILE *out = fopen(output,"w");
+        if (out && !fclose(out)) conflicts = chk_safe_cross_to(a,b,na < nb ? na : nb,5,output);
     }
-    fclose(file1);
-
-    // 读取文件内容到数组
-    while (fscanf(file2, "%lf %lf %lf", &points2[count2][0], &points2[count2][1], &points2[count2][2]) == 3)
-    {
-        count2++;
-        if (count2 >= MAX_POINTS)
-        {
-            printf("Exceeding the maximum range!\n");
-            break; // 防止数组越界
-        }
-    }
-    fclose(file2);
-
-    int num = count1 > count2 ? count2 : count1;
-
-    // 删除原本文件
-    if (remove("../bin/cross_point.txt") == 0)
-        printf("Removed %s.", "cross_point.txt");
-    else
-        perror("remove fail");
-
-    chk_safe_cross(points1, points2, num, 5);
-
+    free(a);
+    free(b);
+    if (conflicts < 0) { fprintf(stderr,"Could not check trajectory samples\n"); return 1; }
+    printf("sample_pairs_within_radius=%d\n",conflicts);
     return 0;
 }
-

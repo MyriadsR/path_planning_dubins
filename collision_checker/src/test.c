@@ -33,7 +33,7 @@ int main()
     int seg_counts2[2] = {5, 4};
     double exp_l = 2;
     double exp_r = 2;
-    Arc arc;
+    Arc arc = {0};
     arc.x = 13;
     arc.y = 2;
     arc.radius = 2;
@@ -50,10 +50,11 @@ int main()
     int width[2] = {5, 10};
     double start[2] = {5, 10};
     double goal[2] = {95, 90};
-    rand_gen_rec_obs(obs, 5, 10, rang_length, rang_width, length, width, start, goal);
+    if (rand_gen_rec_obs(obs, 5, 10, rang_length, rang_width, length, width, start, goal) != 5) return 1;
 
     FILE *file;
     file = fopen("./obs.txt", "w");
+    if (!file) return 1;
     for (size_t i = 0; i < 5; i++)
     {
         for (size_t j = 0; j < 5; j++)

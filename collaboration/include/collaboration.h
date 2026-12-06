@@ -17,7 +17,7 @@
 #ifndef COLLABORATION_H
 #define COLLABORATION_H
 
-#include <dubins_curve.h>
+#include <route.h>
 #include <chk_collision.h>
 
 /**
@@ -42,4 +42,14 @@ double tolerance_elongation(int elon_type, double start[3], double goal[3], doub
     double l_max, double elon_step);
 
 
+/* Limits, increments, capacities and allocations are all in world length units. */
+double tolerance_elongation_dir(int type, double start[3], double goal[3], double k, double step,
+    double poly[][MAX_VERTICES][2], int count, int edges[], double left, double right,
+    double limit, double increment, int dir);
+double plan_tolerance(const DubinsPlan *plan, int dir, double poly[][MAX_VERTICES][2], int count,
+    int edges[], double left, double right, double limit, double increment);
+int water_fill(const double capacity[], int n, double request, double allocation[]);
+int synchronize_route(const Route *route, double target, double poly[][MAX_VERTICES][2], int count,
+    int edges[], double left, double right, double step, const char *filename);
+int check_route_pair(const char *first, const char *second, double radius, double *minimum);
 #endif

@@ -24,9 +24,18 @@
 
 #include <math_help.h>
 #include <math.h>
-#include <dubins_curve.h>
+#include <float.h>
+#include <string.h>
 #include <stdlib.h>
-#include <chk_collision.h>
+enum
+{
+    DUBINS_NONE = -1,
+    DUBINS_L = 0,
+    DUBINS_S = 1,
+    DUBINS_R = 2
+};
+
+void NewPoseGet(int mode, double length, double max_curv, const double init_pose[], double new_pose[]);
 
 /**
  * @brief 线段与多边形线段碰撞检测
@@ -79,6 +88,7 @@ typedef struct
     double radius;
     double init_angle;
     double end_angle;
+    double sweep_angle; /* CCW radians. Zero-initialize Arc to infer sweep from endpoints. */
 } Arc;
 
 /**
@@ -130,6 +140,8 @@ int chk_single_overlap(double line[2][2], Arc arc, double x, double y);
  * @param exp_r 右扩展系数
  * @return TRUE(1) or FALSE(0)
 */
+int chk_segments_collision(const int mode[], const double length[], int n, double curvature,
+    const double start[], double poly[][MAX_VERTICES][2], int count, int edges[], double left, double right);
 int chk_dubins_collision(const int mode[3], const double length[3], const double max_curv, const double init_pose[3], 
                             double poly[][MAX_VERTICES][2], int shape_count, int seg_counts[], double exp_l, double exp_r);
 
@@ -141,7 +153,10 @@ int chk_dubins_collision(const int mode[3], const double length[3], const double
  * @param num 总路径点数
  * @param r 安全半径
 */
-void chk_safe_cross(double points1[][3], double points2[][3], int num, double r);
+/* Inputs share a time grid. Returns the number of overlapping sample pairs,
+   or -1 on error. A non-NULL filename appends the matching pairs. */
+int chk_safe_cross_to(double points1[][3], double points2[][3], int num, double r, const char *filename);
+int chk_safe_cross(double points1[][3], double points2[][3], int num, double r);
 
 /**
  * @brief 在指定位置生成一个指定长宽的矩形障碍物
@@ -166,7 +181,11 @@ void gen_rec_obs(double obs[][2], double length, double width, double centre[2])
  * @param start 起始点坐标
  * @param goal 目标点坐标
 */
-void rand_gen_rec_obs(double obs[][MAX_VERTICES][2], int num, double dist, int rang_length[], int rang_width[], 
+/* Returns the number actually placed (possibly less than num), or -1 for invalid ranges. */
+int rand_gen_rec_obs_multi(double obs[][MAX_VERTICES][2], int num, double dist,
+    const int xr[], const int yr[], const int lengths[], const int widths[],
+    const double avoid[][2], int avoid_count);
+int rand_gen_rec_obs(double obs[][MAX_VERTICES][2], int num, double dist, int rang_length[], int rang_width[],
     int length[], int width[], double start[2], double goal[2]);
 
 /**

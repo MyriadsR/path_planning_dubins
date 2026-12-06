@@ -36,6 +36,6 @@ int main()
     // const char *filename2 = "output_elongation.txt";
     // Dubins_Elongation(curve.start, curve.goal, curve.max_curv, curve.step, 3 * curve.max_curv, filename2);
 
-    return 0;
+    return cost == DBL_MAX;
 
 }

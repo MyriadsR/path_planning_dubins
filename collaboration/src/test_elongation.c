@@ -1,9 +1,10 @@
 #include <collaboration.h>
 
 // 浙大论文结果复现
-int main()
+int main(int argc, char **argv)
 {
-    double max_curv = 1;
+    double max_curv = argc > 1 ? strtod(argv[1],NULL) : 1;
+    if (!(max_curv > 0) || !isfinite(max_curv)) return 1;
     double step = 0.01;
 
     double goal[][3] = {{sqrt(3), 0, 0},
@@ -40,32 +41,56 @@ int main()
     double cost[6];
 
     // 生成dubins曲线
-    for (size_t i = 0; i < 6; i++)
+    for (int i = 0; i < 6; i++)
     {
         char filename[50];
         sprintf(filename, "output%d.txt", i);
         
+        FILE *file = fopen(filename, "w");
+        if (!file || fclose(file)) return 1;
         cost[i] = PathGen(start[i], goal[i], max_curv, step, filename);
+        if (cost[i] == DBL_MAX) return 1;
     }
 
     // 找最大cost
     double max = cost[0];
     int n = sizeof(cost) / sizeof(cost[0]);
 
-    for (size_t i = 0; i < n; i++)
+    for (int i = 0; i < n; i++)
     {
         if( max < cost[i] ) 
             max = cost[i];
     }
-    printf("max length:%.4f\n", max / max_curv);
+    /* O6 can have a gap in achievable lengths. Raise the common target to
+       the first feasible upper endpoint and recheck the other aircraft. */
+    double target = max;
+    for (int pass = 0; pass < n; ++pass) {
+        double previous = target;
+        for (int i = 0; i < n; ++i) {
+            DubinsPlan plan;
+            DubinsSegments path;
+            if (!dubins_plan(start[i],goal[i],max_curv,&plan)) return 1;
+            if (dubins_extend(&plan,target-cost[i],ELON_L,&path)) continue;
+            if (plan.type != O6) return 1;
+            int mode[3];
+            double length[3];
+            double feasible = min_curv(start[i],goal[i],mode,length,max_curv);
+            if (feasible <= target || feasible == DBL_MAX) return 1;
+            target = feasible;
+        }
+        if (target == previous) break;
+    }
+    printf("longest minimum=%.9f common feasible length=%.9f\n",max/max_curv,target/max_curv);
 
     // 按照最大路径进行增长
-    for (size_t i = 0; i < 6; i++)
+    for (int i = 0; i < 6; i++)
     {
         char filename[50];
         sprintf(filename, "output_elongation%d.txt", i);
 
-        Dubins_Elongation(start[i], goal[i], max_curv, step, (max - cost[i]) * max_curv, filename);
+        FILE *file = fopen(filename, "w");
+        if (!file || fclose(file)) return 1;
+        if (!Dubins_Elongation(start[i], goal[i], max_curv, step, target - cost[i], filename)) return 1;
     }
     
     return 0;

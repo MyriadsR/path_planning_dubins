@@ -1,0 +1,21 @@
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-Wall -Wextra)
+endif()
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build configuration" FORCE)
+endif()
+
+function(require_module directory target)
+    if(NOT TARGET ${target})
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../${directory}"
+                         "${CMAKE_BINARY_DIR}/deps/${directory}" EXCLUDE_FROM_ALL)
+    endif()
+endfunction()
+
+function(example name source library)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE ${library})
+endfunction()

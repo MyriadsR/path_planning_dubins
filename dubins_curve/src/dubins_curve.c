@@ -15,6 +15,7 @@
 */
 
 #include <dubins_curve.h>
+#include <stdint.h>
 
 #define UNPACK_DUBINS_INPUTS(alpha, beta)                                                                              \
   double sin_a = sin(alpha);                                                                                           \
@@ -34,30 +35,15 @@
 */
 void LSL_GET(const double alpha, const double beta, const double dist, int mode[], double length[])
 {
-    UNPACK_DUBINS_INPUTS(alpha, beta);
-    double p_lsl = 2 + pow(dist, 2) - 2 * cos_a_b + 2 * dist * (sin_a - sin_b);
-
-    if (p_lsl < 0)
-    {
-        length[0] = DUBINS_NONE;
-        length[1] = DUBINS_NONE;
-        length[2] = DUBINS_NONE;
-        mode[0] = DUBINS_L;
-        mode[1] = DUBINS_S;
-        mode[2] = DUBINS_L;
-    }
-    else
-    {
-        p_lsl = sqrt(p_lsl);
-        double t_lsl = mod2pi(-alpha + atan2(cos_b - cos_a, dist + sin_a - sin_b));
-        double q_lsl = mod2pi(beta - atan2(cos_b - cos_a, dist + sin_a - sin_b));
-        length[0] = t_lsl;
-        length[1] = p_lsl;
-        length[2] = q_lsl;
-        mode[0] = DUBINS_L;
-        mode[1] = DUBINS_S;
-        mode[2] = DUBINS_L;
-    }
+    double dx = dist + sin(alpha) - sin(beta), dy = cos(beta) - cos(alpha);
+    double tangent = atan2(dy,dx);
+    mode[0] = mode[2] = DUBINS_L;
+    mode[1] = DUBINS_S;
+    length[0] = mod2pi(tangent - alpha);
+    length[1] = hypot(dx,dy);
+    length[2] = mod2pi(beta - tangent);
+    if (dist == 0 && fabs(pi2pi(alpha-beta)) <= 1e-14)
+        length[0] = length[1] = length[2] = 0;
 }
 
 /**
@@ -71,31 +57,15 @@ void LSL_GET(const double alpha, const double beta, const double dist, int mode[
 */
 void RSR_GET(const double alpha, const double beta, const double dist, int mode[], double length[])
 {
-    UNPACK_DUBINS_INPUTS(alpha, beta);
-    double p_rsr = 2 + pow(dist, 2) - 2 * cos_a_b + 2 * dist * (sin_b - sin_a);
-
-    if (p_rsr < 0)
-    {
-        length[0] = DUBINS_NONE;
-        length[1] = DUBINS_NONE;
-        length[2] = DUBINS_NONE;
-        mode[0] = DUBINS_R;
-        mode[1] = DUBINS_S;
-        mode[2] = DUBINS_R;
-    }
-    else
-    {
-        p_rsr = sqrt(p_rsr);
-        double t_rsr = mod2pi(alpha - atan2(cos_a - cos_b, dist - sin_a + sin_b));
-        // double q_rsr = mod2pi(-beta - atan2(cos_a - cos_b, dist - sin_a + sin_b));
-        double q_rsr = mod2pi(-beta + atan2(cos_a - cos_b, dist - sin_a + sin_b));
-        length[0] = t_rsr;
-        length[1] = p_rsr;
-        length[2] = q_rsr;
-        mode[0] = DUBINS_R;
-        mode[1] = DUBINS_S;
-        mode[2] = DUBINS_R;
-    }
+    double dx = dist - sin(alpha) + sin(beta), dy = cos(alpha) - cos(beta);
+    double tangent = atan2(dy,dx);
+    mode[0] = mode[2] = DUBINS_R;
+    mode[1] = DUBINS_S;
+    length[0] = mod2pi(alpha - tangent);
+    length[1] = hypot(dx,dy);
+    length[2] = mod2pi(tangent - beta);
+    if (dist == 0 && fabs(pi2pi(alpha-beta)) <= 1e-14)
+        length[0] = length[1] = length[2] = 0;
 }
 
 /**
@@ -332,1642 +302,369 @@ void LRL_GET2(const double alpha, const double beta, const double dist, int mode
     }
 }
 
-/**
- * @brief 选择最短路径
- * @author xzr 2025-02-12 
- * @param alpha 初始位置(0, 0, alpha)
- * @param beta 目标位置(dist, 0, beta)
- * @param dist 目标位置(dist, 0, beta)
- * @param Mode DubinsMode
- * @param DubinsLength DubinsLength
- * @param best_length 最佳dubins路径长度
- * @param best_mode 最佳dubins类型
- * @return best_cost 最佳cost
-*/
-double Best_Curve(const double alpha, const double beta, const double dist, int Mode[], double DubinsLength[], 
-                double best_length[], int best_mode[])
+
+typedef void (*CurveSolver)(double, double, double, int[], double[]);
+static const CurveSolver solvers[] = {LSL_GET, RSR_GET, LSR_GET, RSL_GET, RLR_GET, LRL_GET};
+
+double Best_Curve(double alpha, double beta, double dist, int mode[], double length[],
+                  double best_length[], int best_mode[])
 {
-    double cost, best_cost = DBL_MAX;           // double最大值
-    LSL_GET(alpha, beta, dist, Mode, DubinsLength);
-    if (DubinsLength[0] != DUBINS_NONE)
-    {
-        cost = fabs(DubinsLength[0]) + fabs(DubinsLength[1]) + fabs(DubinsLength[2]);
-        if (cost < best_cost)
-        {
-            best_length[0] = DubinsLength[0];
-            best_length[1] = DubinsLength[1];
-            best_length[2] = DubinsLength[2];
-            best_mode[0] = Mode[0];
-            best_mode[1] = Mode[1];
-            best_mode[2] = Mode[2];
-            best_cost = cost;
+    double cost = DBL_MAX;
+    for (int i = 0; i < 3; ++i) {
+        best_mode[i] = DUBINS_NONE;
+        best_length[i] = -1;
+    }
+    if (!isfinite(alpha) || !isfinite(beta) || !(dist >= 0) || !isfinite(dist)) return cost;
+    if (dist == 0 && fabs(pi2pi(alpha-beta)) <= 1e-14) {
+        for (int i = 0; i < 3; ++i) {
+            best_mode[i] = mode[i] = i == 1 ? DUBINS_S : DUBINS_L;
+            best_length[i] = length[i] = 0;
         }
-        printf("LSL Cost: %f\n", cost);
+        return 0;
     }
-
-    RSR_GET(alpha, beta, dist, Mode, DubinsLength);
-    if (DubinsLength[0] != DUBINS_NONE)
-    {
-        cost = fabs(DubinsLength[0]) + fabs(DubinsLength[1]) + fabs(DubinsLength[2]);
-        if (cost < best_cost)
-        {
-            best_length[0] = DubinsLength[0];
-            best_length[1] = DubinsLength[1];
-            best_length[2] = DubinsLength[2];
-            best_mode[0] = Mode[0];
-            best_mode[1] = Mode[1];
-            best_mode[2] = Mode[2];
-            best_cost = cost;
+    for (size_t i = 0; i < sizeof(solvers)/sizeof(solvers[0]); ++i) {
+        solvers[i](alpha,beta,dist,mode,length);
+        double value = sum(length,3);
+        if (length[0] >= 0 && value < cost) {
+            cost = value;
+            memcpy(best_mode,mode,3*sizeof(int));
+            memcpy(best_length,length,3*sizeof(double));
         }
-        printf("RSR Cost: %f\n", cost);
     }
-
-    LSR_GET(alpha, beta, dist, Mode, DubinsLength);
-    if (DubinsLength[0] != DUBINS_NONE)
-    {
-        cost = fabs(DubinsLength[0]) + fabs(DubinsLength[1]) + fabs(DubinsLength[2]);
-        if (cost < best_cost)
-        {
-            best_length[0] = DubinsLength[0];
-            best_length[1] = DubinsLength[1];
-            best_length[2] = DubinsLength[2];
-            best_mode[0] = Mode[0];
-            best_mode[1] = Mode[1];
-            best_mode[2] = Mode[2];
-            best_cost = cost;
-        }
-        printf("LSR Cost: %f\n", cost);
-    }
-
-    RSL_GET(alpha, beta, dist, Mode, DubinsLength);
-    if (DubinsLength[0] != DUBINS_NONE)
-    {
-        cost = fabs(DubinsLength[0]) + fabs(DubinsLength[1]) + fabs(DubinsLength[2]);
-        if (cost < best_cost)
-        {
-            best_length[0] = DubinsLength[0];
-            best_length[1] = DubinsLength[1];
-            best_length[2] = DubinsLength[2];
-            best_mode[0] = Mode[0];
-            best_mode[1] = Mode[1];
-            best_mode[2] = Mode[2];
-            best_cost = cost;
-        }
-        printf("RSL Cost: %f\n", cost);
-    }
-
-    RLR_GET(alpha, beta, dist, Mode, DubinsLength);
-    if (DubinsLength[0] != DUBINS_NONE)
-    {
-        cost = fabs(DubinsLength[0]) + fabs(DubinsLength[1]) + fabs(DubinsLength[2]);
-        if (cost < best_cost)
-        {
-            best_length[0] = DubinsLength[0];
-            best_length[1] = DubinsLength[1];
-            best_length[2] = DubinsLength[2];
-            best_mode[0] = Mode[0];
-            best_mode[1] = Mode[1];
-            best_mode[2] = Mode[2];
-            best_cost = cost;
-        }
-        printf("RLR Cost: %f\n", cost);
-    }
-
-    LRL_GET(alpha, beta, dist, Mode, DubinsLength);
-    if (DubinsLength[0] != DUBINS_NONE)
-    {
-        cost = fabs(DubinsLength[0]) + fabs(DubinsLength[1]) + fabs(DubinsLength[2]);
-        if (cost < best_cost)
-        {
-            best_length[0] = DubinsLength[0];
-            best_length[1] = DubinsLength[1];
-            best_length[2] = DubinsLength[2];
-            best_mode[0] = Mode[0];
-            best_mode[1] = Mode[1];
-            best_mode[2] = Mode[2];
-            best_cost = cost;
-        }
-        printf("LRL Cost: %f\n", cost);
-    }
-
-    if (best_cost == DBL_MAX)
-    {
-        printf("路径生成失败");
-        return best_cost;
-    }
-    printf("Best Mode: %d, %d, %d\n", best_mode[0], best_mode[1], best_mode[2]);
-    printf("Best Cost: %f\n", best_cost);
-
-    return best_cost;
+    return cost;
 }
 
-/**
- * @brief dubins新路径点
- * @author xzr 2025-01-04 
- * @param mode dubins运动方式
- * @param length 运动长度
- * @param max_curv 最大曲率
- * @param init_pose 初始点
- * @param new_pose 运动后的点
-*/
-void NewPoseGet(const int mode, const double length, const double max_curv, const double init_pose[], double new_pose[])
+static double shortest(const double start[], const double goal[], double curvature,
+    DubinsSegments *path, double *alpha, double *beta, double *distance)
 {
-    double x = init_pose[0], y = init_pose[1], yaw = init_pose[2];
-
-    if (mode == DUBINS_S)
-    {
-        new_pose[0] = x + length / max_curv * cos(yaw);
-        new_pose[1] = y + length / max_curv * sin(yaw);
-        new_pose[2] = yaw;
-    }
-    else if (mode == DUBINS_L)
-    {
-        new_pose[0] = x + (sin(yaw + length) - sin(yaw)) / max_curv;
-        new_pose[1] = y - (cos(yaw + length) - cos(yaw)) / max_curv;
-        new_pose[2] = yaw + length;
-    }
-    else if (mode == DUBINS_R)
-    {
-        new_pose[0] = x - (sin(yaw - length) - sin(yaw)) / max_curv;
-        new_pose[1] = y + (cos(yaw - length) - cos(yaw)) / max_curv;
-        new_pose[2] = yaw - length;
-    }
-    else
-        printf("Error Mode!");
+    double dx = goal[0]-start[0], dy = goal[1]-start[1], theta = atan2(dy,dx);
+    *alpha = mod2pi(start[2]-theta);
+    *beta = mod2pi(goal[2]-theta);
+    *distance = hypot(dx,dy)*curvature;
+    path->count = 3;
+    int scratch_mode[3];
+    double scratch_length[3];
+    return Best_Curve(*alpha,*beta,*distance,scratch_mode,scratch_length,path->length,path->mode);
 }
 
-/**
- * @brief 内插dubins路径点
- * @author xzr 2025-02-12 
- * @param path_x 内插点x坐标
- * @param path_y 内插点y坐标
- * @param path_yaw 内插点角度
- * @param mode dubins类型
- * @param mode_l dubins类型总数
- * @param length dubins类型的长度
- * @param step 步长
- * @param max_curv 最大曲率
-*/
-void InterpPath(double path_x[], double path_y[], double path_yaw[], const int mode[], int mode_l, double length[], double step, double max_curv)
+int dubins_plan(const double start[3], const double goal[3], double k, DubinsPlan *p)
 {
-    int i = 0;
-    for (int j = 0; j < mode_l; j++)
-    {
-        int m;
-        m = mode[j];
-        double seg_length = length[j];
-        // 三种运动节点
-        double d_l = seg_length > 0.0 ? step : -step;
-        double x = path_x[i];
-        double y = path_y[i];
-        double yaw = path_yaw[i];
-        double init_pose[3] = {x, y, yaw};
-        // 对每段内插路径点
-        double l = d_l;
-        double inter_pose[3];
-        while (fabs(l) <= fabs(seg_length))
-        {
-            i += 1;
-            NewPoseGet(m, l, max_curv, init_pose, inter_pose);
-            path_x[i] = inter_pose[0], path_y[i] = inter_pose[1], path_yaw[i] = inter_pose[2];
-            l += d_l;
-        }
-        i += 1;
-        NewPoseGet(m, seg_length, max_curv, init_pose, inter_pose);
-        path_x[i] = inter_pose[0], path_y[i] = inter_pose[1], path_yaw[i] = inter_pose[2];
+    if (!p || !start || !goal || !(k > 0) || !isfinite(k)) return 0;
+    memcpy(p->start,start,sizeof(p->start));
+    memcpy(p->goal,goal,sizeof(p->goal));
+    p->curvature = k;
+    p->cost = shortest(start,goal,k,&p->shortest,&p->alpha,&p->beta,&p->distance);
+    if (p->cost == DBL_MAX) return 0;
+    const double *length = p->shortest.length;
+    if (p->shortest.mode[1] != DUBINS_S) p->type = CCC;
+    else if (length[0] >= M_PI) p->type = O1;
+    else if (length[2] >= M_PI) p->type = O2;
+    else if (length[1] >= 4) p->type = O3;
+    else {
+        double dx = p->distance, sx = sin(p->beta)-sin(p->alpha), cy = cos(p->beta)-cos(p->alpha);
+        if (hypot(dx+sx,cy) >= 4) p->type = O4;
+        else if (hypot(dx-sx,cy) >= 4) p->type = O5;
+        else p->type = O6;
     }
+    return 1;
 }
 
-/**
- * @brief 将dubins坐标点转换到世界坐标系,并且将转换后的坐标写入output_elongation.txt
- * @author xzr 2025-02-23 
- * @param path_x dubins坐标系下x坐标
- * @param path_y dubins坐标系下y坐标
- * @param path_yaw dubins坐标系下yaw
- * @param sx 起始点与目标点相对x坐标
- * @param sy 起始点与目标点相对y坐标
- * @param points_num 总坐标点数
- * @param theta dubins坐标系与世界坐标系相对旋转角度
- * @param best_cost dubins路径总长度
- * @param max_curv 最大曲率
- * @param filename 要写入的文件名
-*/
-void ConvertToWorld(double path_x[], double path_y[], double path_yaw[], double sx, double sy, 
-                    int points_num, double theta, double best_cost, double max_curv, const char *filename)
+int elong_judge(double start[], double goal[], double curvature)
 {
-    // 忽略没有用到的点
-    int len = 0;
-    double *point_y = &path_y[5]; // 从初始点后面几个时刻开始
-    point_y = find(point_y, points_num - 5, 0.0, &len);
-    len += 5; // 是从第5个点开始，所以长度加5
+    DubinsPlan plan;
+    return dubins_plan(start,goal,curvature,&plan) ? plan.type : INVALID;
+}
 
-    // 创建旋转矩阵
-    double R[3][3] = {
-        {cos(theta), -sin(theta), 0},
-        {sin(theta), cos(theta), 0},
-        {0, 0, 1}};
-
-    FILE *file = fopen(filename, "a"); // 以追加模式打开文件
-    if (file == NULL) 
-    {
-        printf("无法打开文件 %s\n", filename);
-        return;
+static int sample_count(const int mode[], int n, const double length[], double step)
+{
+    if (!mode || !length || n <= 0 || !(step > 0) || !isfinite(step)) return 0;
+    int count = 1;
+    for (int i = 0; i < n; ++i) {
+        if (mode[i] < DUBINS_L || mode[i] > DUBINS_R || !(length[i] >= 0) || !isfinite(length[i])) return 0;
+        double samples = length[i] > 0 ? fmax(1,ceil(length[i] / step)) : 0;
+        if (samples > INT_MAX - count) return 0;
+        count += (int)samples;
     }
+    return count;
+}
 
-    // FILE *file;
-    // file = fopen("output_elongation.txt", "w"); // 打开文件用于写内容
-
-    double path[3][len];
-
-    // 将坐标变换为原来的坐标
-    for (size_t i = 0; i < len; i++)
-    {
-        double temp[3][1] = {path_x[i], path_y[i], path_yaw[i]};
-        double result[3][1];
-        MatrixMulti(&R[0][0], &temp[0][0], 3, 1, 3, &result[0][0]);
-        path[0][i] = result[0][0] + sx;
-        path[1][i] = result[1][0] + sy;
-        path[2][i] = mod2pi(result[2][0] + theta);
-        if (file != NULL)
-        {
-            fprintf(file, "%f %f %f\n", path[0][i], path[1][i], path[2][i]); // 写入文件
+int InterpPath(double x[], double y[], double yaw[], const int mode[], int n,
+    const double length[], double step, double curvature, int max_points)
+{
+    int count = sample_count(mode,n,length,step);
+    if (!x || !y || !yaw || !count || count > max_points || !(curvature > 0) || !isfinite(curvature)) return 0;
+    int index = 0;
+    for (int i = 0; i < n; ++i) {
+        double origin[3] = {x[index],y[index],yaw[index]};
+        int samples = length[i] > 0 ? (int)fmax(1,ceil(length[i]/step)) : 0;
+        for (int j = 1; j <= samples; ++j) {
+            double next[3];
+            NewPoseGet(mode[i],j == samples ? length[i] : j*step,curvature,origin,next);
+            ++index;
+            x[index] = next[0];
+            y[index] = next[1];
+            yaw[index] = next[2];
         }
     }
-    fclose(file); // 关闭文件
+    return index + 1;
 }
 
-/**
- * @brief 生成dubins路径
- * @author xzr 2025-01-04 
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param filename 要写入的文件名
- * @return best_cost dubins路径代价,注意是除以转弯半径后的
-*/
-double PathGen(double start[3], double goal[3], double max_curv, double step, const char *filename)
+int ConvertToWorld(double x[], double y[], double yaw[], double sx, double sy,
+    int count, double theta, double cost, double curvature, const char *filename)
 {
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
+    (void)cost;
+    (void)curvature;
+    if (!filename || !x || !y || !yaw || count < 1) return 0;
+    FILE *file = fopen(filename,"a");
+    if (!file) return 0;
+    double c = cos(theta), s = sin(theta);
+    int ok = 1;
+    for (int i = 0; ok && i < count; ++i)
+        ok = fprintf(file,"%.17g %.17g %.17g\n",sx+c*x[i]-s*y[i],sy+s*x[i]+c*y[i],
+                     mod2pi(yaw[i]+theta)) >= 0;
+    return fclose(file) == 0 && ok;
+}
 
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
+int dubins_write(const DubinsPlan *p, const DubinsSegments *path, double step, const char *filename)
+{
+    if (!p || !path || path->count > 8) return 0;
+    int n = sample_count(path->mode,path->count,path->length,step);
+    if (!n || (size_t)n > SIZE_MAX/sizeof(double)/3) return 0;
+    double *x = malloc((size_t)n*3*sizeof(*x));
+    if (!x) return 0;
+    double *y = x+n, *yaw = y+n;
+    x[0] = y[0] = yaw[0] = 0;
+    int count = InterpPath(x,y,yaw,path->mode,path->count,path->length,step,p->curvature,n);
+    int ok = ConvertToWorld(x,y,yaw,p->start[0],p->start[1],count,p->start[2],p->cost,p->curvature,filename);
+    free(x);
+    return ok;
+}
 
-    // LRL 
-    // int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_R, DUBINS_L};
-    // double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    // LRL_GET(alpha, beta, dist, best_mode, best_length);
-    // double best_cost = sum(best_length, 3);
+double PathGen(double start[3], double goal[3], double curvature, double step, const char *filename)
+{
+    DubinsPlan p;
+    if (!dubins_plan(start,goal,curvature,&p) || !dubins_write(&p,&p.shortest,step,filename)) return DBL_MAX;
+    return p.cost;
+}
 
-    // RLR
-    // int Mode[3], best_mode[3] = {DUBINS_R, DUBINS_L, DUBINS_R};
-    // double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    // RLR_GET(alpha, beta, dist, best_mode, best_length);
-    // double best_cost = sum(best_length, 3);
+int PathGen_ChkCollision(double start[3], double goal[3], double curvature, double step,
+    double poly[][MAX_VERTICES][2], int count, int edges[], double left, double right)
+{
+    DubinsPlan p;
+    return !(step > 0) || !dubins_plan(start,goal,curvature,&p) ||
+        chk_dubins_collision(p.shortest.mode,p.shortest.length,curvature,start,poly,count,edges,left,right);
+}
 
-    // RSR
-    // int Mode[3], best_mode[3] = {DUBINS_R, DUBINS_S, DUBINS_R};
-    // double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    // RSR_GET(alpha, beta, dist, best_mode, best_length);
-    // double best_cost = sum(best_length, 3);
-
-    // LSR
-    // int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_R};
-    // double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    // LSR_GET(alpha, beta, dist, best_mode, best_length);
-    // double best_cost = sum(best_length, 3);
-
-    // RSL
-    // int Mode[3], best_mode[3] = {DUBINS_R, DUBINS_S, DUBINS_L};
-    // double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    // RSL_GET(alpha, beta, dist, best_mode, best_length);
-    // double best_cost = sum(best_length, 3);
-
-    // LSL
-    // int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    // double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    // LSL_GET(alpha, beta, dist, best_mode, best_length);
-    // double best_cost = sum(best_length, 3);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    // 内插路径点
-    int points_num = (int)(best_cost / max_curv / step) * 1.1;
-    double path_x[points_num], path_y[points_num], path_yaw[points_num];
-    memset(path_x,0,sizeof(path_x));   //对数组进行初始化
-    memset(path_y,0,sizeof(path_y));   
-    memset(path_yaw,0,sizeof(path_yaw));   
-    path_yaw[0] = alpha;
-    int mode_v[3] = {best_mode[0], best_mode[1], best_mode[2]};
-    double length_v[3] = {best_length[0], best_length[1], best_length[2]};
-    int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-    InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-    // 忽略没有用到的点
-    int len = 0;
-    double *point_y = &path_y[5]; // 从初始点后面几个时刻开始
-    point_y = find(point_y, points_num - 5, 0.0, &len);
-    len += 5; // 是从第5个点开始，所以长度加5
-
-    // 创建旋转矩阵
-    double R[3][3] = {
-    {cos(theta), -sin(theta), 0},
-    {sin(theta), cos(theta), 0},
-    {0, 0, 1}
-   };
-
-    // char filename[10];
-    // sprintf(filename, "output%d.txt", num);
-    // FILE *file1;
-    // file1 = fopen(filename, "w"); // 打开文件用于写内容
-
-    FILE *file;
-    file = fopen(filename, "a"); // 打开文件用于写内容
-
-    double path[3][len];
-
-    // 将坐标变换为原来的坐标
-    for (size_t i = 0; i < len; i++)
-    {
-        double temp[3][1] = {path_x[i], path_y[i], path_yaw[i]};
-        double result[3][1];
-        MatrixMulti(&R[0][0], &temp[0][0], 3, 1, 3, &result[0][0]);
-        path[0][i] = result[0][0] + sx; path[1][i] = result[1][0] + sy; path[2][i] = mod2pi(result[2][0] + theta);
-        if (file != NULL)
-        {
-            fprintf(file, "%f %f %f\n", path[0][i], path[1][i], path[2][i]); // 写入文件
-            // fprintf(file1, "%f %f %f\n", path[0][i], path[1][i], path[2][i]); // 写入文件
+/* At the upper O6 threshold a feasible seed is either an alternate Dubins path
+   or a full turn added to the shortest path. Store the turn in the seed itself. */
+static double upper_seed(const DubinsPlan *p, DubinsSegments *seed)
+{
+    *seed = p->shortest;
+    seed->length[0] += 2*M_PI;
+    double best = p->cost + 2*M_PI;
+    for (size_t i = 0; i < sizeof(solvers)/sizeof(solvers[0]); ++i) {
+        DubinsSegments candidate = {.count = 3};
+        solvers[i](p->alpha,p->beta,p->distance,candidate.mode,candidate.length);
+        if (candidate.length[0] < 0 || !memcmp(candidate.mode,p->shortest.mode,3*sizeof(int))) continue;
+        double total = sum(candidate.length,3);
+        if (total > p->cost + 1e-13 && total < best) {
+            best = total;
+            *seed = candidate;
         }
     }
-    fclose(file);                     // 关闭文件
-
-    return best_cost;
+    return best;
 }
 
-/**
- * @brief 检测生成的dubins路径是否发生碰撞
- * @author xzr 2025-02-04 
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param poly 多个多边形集合
- * @param shape_count 多边形的个数
- * @param seg_counts 多边形边数的集合
- * @param exp_l 左扩展系数
- * @param exp_r 右扩展系数
- * @return TRUE(1) or FALSE(0)
-*/
-int PathGen_ChkCollision(double start[3], double goal[3], double max_curv, double step, 
-                double poly[][MAX_VERTICES][2], int shape_count, int seg_counts[], double exp_l, double exp_r)
+double min_curv(double start[], double goal[], int mode[], double length[], double curvature)
 {
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};                                              
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-    
-    // 碰撞检测
-    if (chk_dubins_collision(best_mode, best_length, max_curv, start, poly, shape_count, seg_counts, exp_l, exp_r))
-    {
-        printf("Collision!\n");
-        return 1;
+    DubinsPlan p;
+    DubinsSegments seed;
+    if (!dubins_plan(start,goal,curvature,&p)) {
+        for (int i = 0; i < 3; ++i) {
+            mode[i] = DUBINS_NONE;
+            length[i] = -1;
+        }
+        return DBL_MAX;
     }
-    printf("No Collision!\n");
+    double cost = upper_seed(&p,&seed);
+    memcpy(mode,seed.mode,3*sizeof(int));
+    memcpy(length,seed.length,3*sizeof(double));
+    return cost;
+}
+
+/* Insert two equal straight legs on opposite headings around a semicircle. */
+static int extend_semicircle(const DubinsSegments *seed, int i, double extra, DubinsSegments *path)
+{
+    if (seed->mode[i] == DUBINS_S || seed->length[i] < M_PI || extra < 0) return 0;
+    int n = 0;
+    for (int j = 0; j < seed->count; ++j) {
+        if (j == i) {
+            double half = (seed->length[i]-M_PI)/2;
+            const int modes[] = {seed->mode[i],DUBINS_S,seed->mode[i],DUBINS_S,seed->mode[i]};
+            const double lengths[] = {half,extra/2,M_PI,extra/2,half};
+            memcpy(path->mode+n,modes,sizeof(modes));
+            memcpy(path->length+n,lengths,sizeof(lengths));
+            n += 5;
+        } else {
+            path->mode[n] = seed->mode[j];
+            path->length[n++] = seed->length[j];
+        }
+    }
+    path->count = n;
+    return 1;
+}
+
+static void extend_straight(const DubinsSegments *base, double extra, int dir, DubinsSegments *path)
+{
+    double straight = base->length[1];
+    double lo = 0, hi = fmin(M_PI/2, (straight+extra)/4);
+    double gamma, leg, remaining;
+    if (straight == 4 && extra >= 2*M_PI-4) {
+        gamma = M_PI/2;
+        leg = (extra-(2*M_PI-4))/2;
+        remaining = 0;
+    } else {
+        for (int j = 0; j < 60; ++j) {
+            double g = (lo+hi)/2;
+            double a = (straight+extra)/2 - 2*g;
+            if (2*(a*cos(g)+2*sin(g)) > straight) lo = g;
+            else hi = g;
+        }
+        gamma = (lo+hi)/2;
+        leg = fmax(0,(straight+extra)/2-2*gamma);
+        remaining = 0; /* The bracket solves for both legs spanning all of S. */
+    }
+    int turn = dir == ELON_L ? DUBINS_L : DUBINS_R;
+    *path = (DubinsSegments){8,{base->mode[0],turn,DUBINS_S,2-turn,DUBINS_S,turn,DUBINS_S,base->mode[2]},
+        {base->length[0],gamma,leg,2*gamma,leg,gamma,remaining,base->length[2]}};
+}
+
+/* Prefix cost plus optimal remaining cost is nondecreasing by the triangle
+   inequality. It can jump across an O6 gap, so verify the residual. */
+static int extend_prefix(const DubinsPlan *p, int turn, double target, DubinsSegments *path)
+{
+    double lo = 0, hi = 2*M_PI;
+    for (int i = 0; i < 60; ++i) {
+        double g = (lo+hi)/2, pose[3], alpha, beta, distance;
+        DubinsSegments tail;
+        NewPoseGet(turn,g,p->curvature,p->start,pose);
+        double cost = shortest(pose,p->goal,p->curvature,&tail,&alpha,&beta,&distance);
+        if (cost == DBL_MAX) return 0;
+        if (fabs(g+cost-target) <= 2e-12*fmax(1,target)) {
+            *path = (DubinsSegments){4,{turn,tail.mode[0],tail.mode[1],tail.mode[2]},
+                {g,tail.length[0],tail.length[1],tail.length[2]}};
+            return 1;
+        }
+        if (g+cost < target) lo = g;
+        else hi = g;
+    }
     return 0;
 }
 
-/**
- * @brief 判断增长的路径类型
- * @author xzr 2025-03-08 
- * @param start 起始点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @return 增长的路径类型
-*/
-int elong_judge(double start[], double goal[], double max_curv)
+int dubins_extend(const DubinsPlan *p, double extra, int dir, DubinsSegments *path)
 {
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};                                              
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    // 判断增长的类型
-    int ElongFlag = INVALID;
-    if (best_length[0] == DUBINS_NONE || best_length[1] == DUBINS_NONE || best_length[2] == DUBINS_NONE)
-    {
-        printf("Wrong mode!\n");
-        return ElongFlag;
+    if (!p || !path || !isfinite(extra) || extra < 0 || (dir != ELON_L && dir != ELON_R)) return 0;
+    if (extra <= 1e-9) {
+        *path = p->shortest;
+        return 1;
     }
-    else if ((best_mode[0] == DUBINS_L && best_mode[1] == DUBINS_R && best_mode[2] == DUBINS_L) ||
-             (best_mode[0] == DUBINS_R && best_mode[1] == DUBINS_L && best_mode[2] == DUBINS_R))
-    {
-        ElongFlag = CCC;
+    if (p->type == CCC || p->type == O1 || p->type == O2)
+        return extend_semicircle(&p->shortest,p->type == CCC ? 1 : p->type == O1 ? 0 : 2,extra,path);
+    if (p->type == O3) {
+        extend_straight(&p->shortest,extra,dir,path);
+        return 1;
     }
-    else
-    {
-        // 计算左右切圆圆心位置
-        // 计算起始和结束垂直方向向量
-        double vec_s[2] = {cos(start[2]), sin(start[2])};
-        double vec_g[2] = {cos(goal[2]), sin(goal[2])};
-        double per_vec_s[2] = {vec_s[1], -vec_s[0]};
-        double per_vec_g[2] = {vec_g[1], -vec_g[0]};
-        // 起始左右切圆圆心位置
-        double circle_start_l[2], circle_start_r[2], circle_goal_l[2], circle_goal_r[2];
-        for (int i = 0; i < 2; i++)
-        {
-            circle_start_l[i] = start[i] - per_vec_s[i] / max_curv;
-            circle_start_r[i] = start[i] + per_vec_s[i] / max_curv;
-
-            circle_goal_l[i] = goal[i] - per_vec_g[i] / max_curv;
-            circle_goal_r[i] = goal[i] + per_vec_g[i] / max_curv;
+    if (p->type < O4 || p->type > O6) return 0;
+    double target = p->cost + extra;
+    DubinsSegments seed = p->shortest;
+    if (p->type == O6) {
+        double lower = upper_seed(p,&seed);
+        if (fabs(target-lower) <= 8*DBL_EPSILON*fmax(1,lower)) {
+            *path = seed;
+            return 1;
         }
-        double dist_l = hypot(circle_start_l[0] - circle_goal_l[0], circle_start_l[1] - circle_goal_l[1]);
-        double dist_r = hypot(circle_start_r[0] - circle_goal_r[0], circle_start_r[1] - circle_goal_r[1]);
-
-        if (best_length[0] >= M_PI)
-        {
-            ElongFlag = O1;
-        }
-        else if (best_length[2] >= M_PI)
-        {
-            ElongFlag = O2;
-        }
-        else if (best_length[1] >= 4)
-        {
-            ElongFlag = O3;
-        }
-        else if (dist_r >= 4 / max_curv)
-        {
-            ElongFlag = O4;
-        }
-        else if (dist_l >= 4 / max_curv)
-        {
-            ElongFlag = O5;
-        }
-        else
-        {
-            ElongFlag = O6;
-        }
-    }
-    return ElongFlag;
-}
-
-/**
- * @brief 寻找o6中的最小路径
- * @author xzr 2025-02-12
- * @param start 出发点
- * @param goal 目标点
- * @param min_mode l2对应路径类型
- * @param min_length l2对应路径长度
- * @param max_curv 最大曲率
- * @return min_cost l2长度
- */
-double min_curv(double start[], double goal[], int min_mode[], double min_length[], double max_curv)
-{
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    int temp_mode[3], best_mode[3];
-    double temp_length[3], best_length[3];
-    double cost;
-    double min_cost = Best_Curve(alpha, beta, dist, temp_mode, temp_length, best_length, best_mode) + 2 * M_PI;
-
-    LRL_GET(alpha, beta, dist, temp_mode, temp_length);
-    if (temp_length[0] != DUBINS_NONE)
-    {
-        cost = fabs(temp_length[0]) + fabs(temp_length[1]) + fabs(temp_length[2]);
-        if (cost < min_cost)
-        {
-            min_length[0] = temp_length[0];
-            min_length[1] = temp_length[1];
-            min_length[2] = temp_length[2];
-            min_mode[0] = temp_mode[0];
-            min_mode[1] = temp_mode[1];
-            min_mode[2] = temp_mode[2];
-            min_cost = cost;
-        }
-        printf("LRL Cost: %f\n", cost);
-    }
-
-    RLR_GET(alpha, beta, dist, temp_mode, temp_length);
-    if (temp_length[0] != DUBINS_NONE)
-    {
-        cost = fabs(temp_length[0]) + fabs(temp_length[1]) + fabs(temp_length[2]);
-        if (cost < min_cost)
-        {
-            min_length[0] = temp_length[0];
-            min_length[1] = temp_length[1];
-            min_length[2] = temp_length[2];
-            min_mode[0] = temp_mode[0];
-            min_mode[1] = temp_mode[1];
-            min_mode[2] = temp_mode[2];
-            min_cost = cost;
-        }
-        printf("RLR Cost: %f\n", cost);
-    }
-
-    if ((best_mode[0] != DUBINS_R) || (best_mode[1] != DUBINS_S) || (best_mode[2] != DUBINS_R))
-    {
-        RSR_GET(alpha, beta, dist, temp_mode, temp_length);
-        if (temp_length[0] != DUBINS_NONE)
-        {
-            cost = fabs(temp_length[0]) + fabs(temp_length[1]) + fabs(temp_length[2]);
-            if (cost < min_cost)
-            {
-                min_length[0] = temp_length[0];
-                min_length[1] = temp_length[1];
-                min_length[2] = temp_length[2];
-                min_mode[0] = temp_mode[0];
-                min_mode[1] = temp_mode[1];
-                min_mode[2] = temp_mode[2];
-                min_cost = cost;
-            }
-            printf("RSR Cost: %f\n", cost);
-        }
-    }
-
-    if ((best_mode[0] != DUBINS_R) || (best_mode[1] != DUBINS_S) || (best_mode[2] != DUBINS_L))
-    {
-        RSL_GET(alpha, beta, dist, temp_mode, temp_length);
-        if (temp_length[0] != DUBINS_NONE)
-        {
-            cost = fabs(temp_length[0]) + fabs(temp_length[1]) + fabs(temp_length[2]);
-            if (cost < min_cost)
-            {
-                min_length[0] = temp_length[0];
-                min_length[1] = temp_length[1];
-                min_length[2] = temp_length[2];
-                min_mode[0] = temp_mode[0];
-                min_mode[1] = temp_mode[1];
-                min_mode[2] = temp_mode[2];
-                min_cost = cost;
-            }
-            printf("RSL Cost: %f\n", cost);
-        }
-    }
-
-    if ((best_mode[0] != DUBINS_L) || (best_mode[1] != DUBINS_S) || (best_mode[2] != DUBINS_R))
-    {
-        LSR_GET(alpha, beta, dist, temp_mode, temp_length);
-        if (temp_length[0] != DUBINS_NONE)
-        {
-            cost = fabs(temp_length[0]) + fabs(temp_length[1]) + fabs(temp_length[2]);
-            if (cost < min_cost)
-            {
-                min_length[0] = temp_length[0];
-                min_length[1] = temp_length[1];
-                min_length[2] = temp_length[2];
-                min_mode[0] = temp_mode[0];
-                min_mode[1] = temp_mode[1];
-                min_mode[2] = temp_mode[2];
-                min_cost = cost;
-            }
-            printf("LSR Cost: %f\n", cost);
-        }
-    }
-
-    if ((best_mode[0] != DUBINS_L) || (best_mode[1] != DUBINS_S) || (best_mode[2] != DUBINS_L))
-    {
-        LSL_GET(alpha, beta, dist, temp_mode, temp_length);
-        if (temp_length[0] != DUBINS_NONE)
-        {
-            cost = fabs(temp_length[0]) + fabs(temp_length[1]) + fabs(temp_length[2]);
-            if (cost < min_cost)
-            {
-                min_length[0] = temp_length[0];
-                min_length[1] = temp_length[1];
-                min_length[2] = temp_length[2];
-                min_mode[0] = temp_mode[0];
-                min_mode[1] = temp_mode[1];
-                min_mode[2] = temp_mode[2];
-                min_cost = cost;
-            }
-            printf("LSL Cost: %f\n", cost);
-        }
-    }
-
-    if (min_cost == DBL_MAX)
-    {
-        printf("路径生成失败");
-        return min_cost;
-    }
-    printf("Min Mode: %d, %d, %d\n", min_mode[0], min_mode[1], min_mode[2]);
-    printf("Min Cost: %f\n", min_cost);
-
-    return min_cost;
-}
-
-/**
- * @brief ccc类型路径增长
- * @author xzr 2025-02-19 
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param l 需要增长的路径
- * @param filename 要写入的文件名
-*/
-void elong_ccc(double start[3], double goal[3], double max_curv, double step, double l, const char *filename)
-{
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};                                              
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    int mode_v[7] = {best_mode[0], best_mode[1], DUBINS_S, best_mode[1], DUBINS_S, best_mode[1], best_mode[2]};
-    // 要注意这里内插的长度是不算半径的！
-    double length_v[7] = {best_length[0], (best_length[1] - M_PI) / 2, l / 2, M_PI, l / 2, (best_length[1] - M_PI) / 2, best_length[2]};
-    int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-    double sum_length = sum(length_v, mode_l);
-    printf("elongation length: %.5f\n", sum_length / max_curv);
-
-    // 内插路径点
-    int points_num = (int)(sum_length/ max_curv / step) * 1.1;
-    double path_x[points_num], path_y[points_num], path_yaw[points_num];
-    memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-    memset(path_y, 0, sizeof(path_y));
-    memset(path_yaw, 0, sizeof(path_yaw));
-    path_yaw[0] = alpha;
-    InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-    
-    // 转换坐标点
-    ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-    printf("Before elongation: %.5f\n", best_cost / max_curv);
-}
-
-/**
- * @brief o1类型路径增长
- * @author xzr 2025-02-19 
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param l 需要增长的路径
- * @param filename 要写入的文件名
-*/
-void elong_o1(double start[3], double goal[3], double max_curv, double step, double l, const char *filename)
-{
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    int mode_v[6] = {best_mode[0], DUBINS_S, best_mode[0], DUBINS_S, best_mode[1], best_mode[2]};
-    // 要注意这里内插的长度是不算半径的！
-    double length_v[6] = {best_length[0] - M_PI, l / 2, M_PI, l / 2, best_length[1], best_length[2]};
-    int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-    double sum_length = sum(length_v, mode_l);
-    printf("elongation length: %.5f\n", sum_length / max_curv);
-
-    // 内插路径点
-    int points_num = (int)(sum_length / max_curv / step) * 1.1;
-    double path_x[points_num], path_y[points_num], path_yaw[points_num];
-    memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-    memset(path_y, 0, sizeof(path_y));
-    memset(path_yaw, 0, sizeof(path_yaw));
-    path_yaw[0] = alpha;
-    InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-    // 转换坐标点
-    ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-    printf("Before elongation: %.5f\n", best_cost / max_curv);
-}
-
-/**
- * @brief o2类型路径增长
- * @author xzr 2025-02-19 
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param l 需要增长的路径
- * @param filename 要写入的文件名
-*/
-void elong_o2(double start[3], double goal[3], double max_curv, double step, double l, const char *filename)
-{
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    int mode_v[6] = {best_mode[0], best_mode[1], DUBINS_S, best_mode[2], DUBINS_S, best_mode[2]};
-    // 要注意这里内插的长度是不算半径的！
-    double length_v[6] = {best_length[0], best_length[1], l / 2, M_PI, l / 2, best_length[2] - M_PI};
-    int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-    double sum_length = sum(length_v, mode_l);
-    printf("elongation length: %.5f\n", sum_length / max_curv);
-
-    // 内插路径点
-    int points_num = (int)(sum_length / max_curv / step) * 1.1;
-    double path_x[points_num], path_y[points_num], path_yaw[points_num];
-    memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-    memset(path_y, 0, sizeof(path_y));
-    memset(path_yaw, 0, sizeof(path_yaw));
-    path_yaw[0] = alpha;
-    InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-    // 转换坐标点
-    ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-    printf("Before elongation: %.5f\n", best_cost / max_curv);
-}
-
-/**
- * @brief o3类型路径增长
- * @author xzr 2025-02-19 
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param l 需要增长的路径
- * @param filename 要写入的文件名
-*/
-void elong_o3(double start[3], double goal[3], double max_curv, double step, double l, const char *filename)
-{
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    // 寻找合适的圆弧角度和直线长度,角度每次增长1°
-    // 不能显式分析出角度与直线长度关系，通过搜索有误差
-    double gama = 0.05 * M_PI / 180, La = 0, L = 0;
-    for (size_t j = 0; j < 1800; j++)
-    {
-        La = (l + best_length[1]) / 2 - 2 * gama;
-        // La = (l / 2 - 2 * (gama - sin(gama))) / (1 - cos(gama));
-        L = La * cos(gama) + 2 * sin(gama);
-        if (fabs(best_length[1] - 2 * L) / max_curv <= 0.05) // 增长后的直线长度≤原长
-        // if (2 * L - best_length[1] / max_curv <= 0.5 && fabs(4 * gama + 2 * La - 2 * L - l) / max_curv <= 1) // 增长后的直线长度≤原长
-        {
-            break;
-        }
-        gama += 0.05 * M_PI / 180;
-    }
-
-    // 特殊情况，gama＝90°
-    if (gama > 89 * M_PI / 180)
-    {
-        // 第二段可以是左转也可以是右转,对应的第四段方向相反（将第二段直线换成曲线）
-        int mode_v[8] = {best_mode[0], DUBINS_L, DUBINS_S, DUBINS_R, DUBINS_S, DUBINS_L, DUBINS_S, best_mode[2]};
-        // 要注意这里内插的长度是不算半径的！
-        double length_v[8] = {best_length[0], M_PI / 2, (l + 4 - 2 * M_PI) / 2, M_PI, (l + 4 - 2 * M_PI) / 2, M_PI / 2, best_length[1] - 4, best_length[2]};
-        int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-        double sum_length = sum(length_v, mode_l);
-        printf("elongation length: %.5f\n", sum_length / max_curv);
-
-        // 内插路径点
-        int points_num = (int)(sum_length / max_curv / step) * 1.1;
-        double path_x[points_num], path_y[points_num], path_yaw[points_num];
-        memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-        memset(path_y, 0, sizeof(path_y));
-        memset(path_yaw, 0, sizeof(path_yaw));
-        path_yaw[0] = alpha;
-        InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-        // 转换坐标点
-        ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-        printf("Before elongation: %.5f\n", best_cost / max_curv);
-    }
-    else
-    {
-        // 第二段可以是左转也可以是右转,对应的第四段方向相反（将第二段直线换成曲线）
-        int mode_v[8] = {best_mode[0], DUBINS_L, DUBINS_S, DUBINS_R, DUBINS_S, DUBINS_L, DUBINS_S, best_mode[2]};
-        // 要注意这里内插的长度是不算半径的！
-        double length_v[8] = {best_length[0], gama, La, 2 * gama, La, gama, best_length[1] - 2 * L, best_length[2]};
-        int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-        double sum_length = sum(length_v, mode_l);
-        printf("elongation length: %.5f\n", sum_length / max_curv);
-
-        // 内插路径点
-        int points_num = (int)(sum_length / max_curv / step) * 1.1;
-        double path_x[points_num], path_y[points_num], path_yaw[points_num];
-        memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-        memset(path_y, 0, sizeof(path_y));
-        memset(path_yaw, 0, sizeof(path_yaw));
-        path_yaw[0] = alpha;
-        InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-        // 转换坐标点
-        ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-        printf("Before elongation: %.5f\n", best_cost / max_curv);
-    }
-}
-
-/**
- * @brief o3类型路径增长(根据安全空间不同选择方向)
- * @author xzr 2025-02-19 
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param l 需要增长的路径
- * @param filename 要写入的文件名
- * @param elon_dir 增长方向
-*/
-void elong_o3_dir(double start[3], double goal[3], double max_curv, double step, 
-                double l, const char *filename, int elon_dir)
-{
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    // 寻找合适的圆弧角度和直线长度,角度每次增长1°
-    // 不能显式分析出角度与直线长度关系，通过搜索有误差
-    double gama = 0.05 * M_PI / 180, La = 0, L = 0;
-    for (size_t j = 0; j < 1800; j++)
-    {
-        La = (l + best_length[1]) / 2 - 2 * gama;
-        // La = (l / 2 - 2 * (gama - sin(gama))) / (1 - cos(gama));
-        L = La * cos(gama) + 2 * sin(gama);
-        if (fabs(best_length[1] - 2 * L) / max_curv <= 0.05) // 增长后的直线长度≤原长
-        // if (2 * L - best_length[1] / max_curv <= 0.5 && fabs(4 * gama + 2 * La - 2 * L - l) / max_curv <= 1) // 增长后的直线长度≤原长
-        {
-            break;
-        }
-        gama += 0.05 * M_PI / 180;
-    }
-
-    int mode_v[8] = {10};
-    // 特殊情况，gama＝90°
-    if (gama > 89 * M_PI / 180)
-    {
-        // 根据 elon_dir 确定增长方向
-        if (elon_dir == ELON_L)
-        {
-            mode_v[0] = best_mode[0];
-            mode_v[1] = DUBINS_L;
-            mode_v[2] = DUBINS_S;
-            mode_v[3] = DUBINS_R;
-            mode_v[4] = DUBINS_S;
-            mode_v[5] = DUBINS_L;
-            mode_v[6] = DUBINS_S;
-            mode_v[7] = best_mode[2];
-        }
-        else if (elon_dir == ELON_R)
-        {
-            mode_v[0] = best_mode[0];
-            mode_v[1] = DUBINS_R;
-            mode_v[2] = DUBINS_S;
-            mode_v[3] = DUBINS_L;
-            mode_v[4] = DUBINS_S;
-            mode_v[5] = DUBINS_R;
-            mode_v[6] = DUBINS_S;
-            mode_v[7] = best_mode[2];
-        }
-        else
-        {
-            printf("Wrong elongation direction!");
-        }
-        
-        // 要注意这里内插的长度是不算半径的！
-        double length_v[8] = {best_length[0], M_PI / 2, (l + 4 - 2 * M_PI) / 2, M_PI, (l + 4 - 2 * M_PI) / 2, M_PI / 2, best_length[1] - 4, best_length[2]};
-        int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-        double sum_length = sum(length_v, mode_l);
-        printf("elongation length: %.5f\n", sum_length / max_curv);
-
-        // 内插路径点
-        int points_num = (int)(sum_length / max_curv / step) * 1.1;
-        double path_x[points_num], path_y[points_num], path_yaw[points_num];
-        memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-        memset(path_y, 0, sizeof(path_y));
-        memset(path_yaw, 0, sizeof(path_yaw));
-        path_yaw[0] = alpha;
-        InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-        // 转换坐标点
-        ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-        printf("Before elongation: %.5f\n", best_cost / max_curv);
-    }
-    else
-    {
-        // 根据 elon_dir 确定增长方向
-        if (elon_dir == ELON_L)
-        {
-            mode_v[0] = best_mode[0];
-            mode_v[1] = DUBINS_L;
-            mode_v[2] = DUBINS_S;
-            mode_v[3] = DUBINS_R;
-            mode_v[4] = DUBINS_S;
-            mode_v[5] = DUBINS_L;
-            mode_v[6] = DUBINS_S;
-            mode_v[7] = best_mode[2];
-        }
-        else if (elon_dir == ELON_R)
-        {
-            mode_v[0] = best_mode[0];
-            mode_v[1] = DUBINS_R;
-            mode_v[2] = DUBINS_S;
-            mode_v[3] = DUBINS_L;
-            mode_v[4] = DUBINS_S;
-            mode_v[5] = DUBINS_R;
-            mode_v[6] = DUBINS_S;
-            mode_v[7] = best_mode[2];
-        }
-        else
-        {
-            printf("Wrong elongation direction!");
-        }
-        // 要注意这里内插的长度是不算半径的！
-        double length_v[8] = {best_length[0], gama, La, 2 * gama, La, gama, best_length[1] - 2 * L, best_length[2]};
-        int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-        double sum_length = sum(length_v, mode_l);
-        printf("elongation length: %.5f\n", sum_length / max_curv);
-
-        // 内插路径点
-        int points_num = (int)(sum_length / max_curv / step) * 1.1;
-        double path_x[points_num], path_y[points_num], path_yaw[points_num];
-        memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-        memset(path_y, 0, sizeof(path_y));
-        memset(path_yaw, 0, sizeof(path_yaw));
-        path_yaw[0] = alpha;
-        InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-        // 转换坐标点
-        ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-        printf("Before elongation: %.5f\n", best_cost / max_curv);
-    }
-}
-
-/**
- * @brief o4类型路径增长
- * @author xzr 2025-02-19 
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param l 需要增长的路径
- * @param filename 要写入的文件名
-*/
-void elong_o4(double start[3], double goal[3], double max_curv, double step, double l, const char *filename)
-{
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    // 寻找合适的角度gama和直线长度Ls
-    double gama = 0;
-    for (size_t i = 0; i <= 90; i++)
-    {
-        double Ls = l / 20;
-        // 可以通过调节j的大小来调节增长的方向
-        for (size_t j = 0; j < 10; j++)
-        {
-            double inter_pose1[3], inter_pose2[3];
-            NewPoseGet(DUBINS_R, gama, max_curv, start, inter_pose1);
-            NewPoseGet(DUBINS_S, Ls, max_curv, inter_pose1, inter_pose2);
-
-            // 坐标变换
-            double theta1 = mod2pi(atan2(goal[1] - inter_pose2[1], goal[0] - inter_pose2[0]));
-            double dist1 = hypot(goal[1] - inter_pose2[1], goal[0] - inter_pose2[0]) * max_curv;
-            double alpha1 = mod2pi(inter_pose2[2] - theta1);
-            double beta1 = mod2pi(goal[2] - theta1);
-
-            int Mode1[3], best_mode1[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-            double DubinsLength1[3], best_length1[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-
-            double cost = Best_Curve(alpha1, beta1, dist1, Mode1, DubinsLength1, best_length1, best_mode1);
-
-            if (fabs(gama + Ls + cost - best_cost - l) / max_curv <= 0.1)
-            {
-                // 生成最后的路径
-                int mode_v[5] = {DUBINS_R, DUBINS_S, best_mode1[0], best_mode1[1], best_mode1[2]};
-                // 要注意这里内插的长度是不算半径的！
-                double length_v[5] = {gama, Ls, best_length1[0], best_length1[1], best_length1[2]};
-                int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-                double sum_length = sum(length_v, mode_l);
-                printf("elongation length: %.5f\n", sum_length / max_curv);
-
-                // 内插路径点
-                int points_num = (int)(sum_length / max_curv / step) * 1.1;
-                double path_x[points_num], path_y[points_num], path_yaw[points_num];
-                memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-                memset(path_y, 0, sizeof(path_y));
-                memset(path_yaw, 0, sizeof(path_yaw));
-                path_yaw[0] = alpha;
-                InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-                // 转换坐标点
-                ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-                printf("Before elongation: %.5f\n", best_cost / max_curv);
-                return;
-            }
-            Ls += l / 20;
-        }
-        gama += 1 * M_PI / 180;
-    }
-    printf("can't elongation!\n");
-    double cost_copy = PathGen(start, goal, max_curv, step, filename);     // 用原本dubins曲线进行连接
-}
-
-/**
- * @brief o5类型路径增长
- * @author xzr 2025-02-19 
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param l 需要增长的路径
- * @param filename 要写入的文件名
-*/
-void elong_o5(double start[3], double goal[3], double max_curv, double step, double l, const char *filename)
-{
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    // 与o4类似，只是方向不同
-    // 寻找合适的角度gama和直线长度Ls
-    double gama = 0;
-    for (size_t i = 0; i <= 45; i++)
-    {
-        double Ls = l / 20;
-        // 可以通过调节j的最大值来调节增长的方向
-        for (size_t j = 0; j < 10; j++)
-        {
-            double inter_pose1[3], inter_pose2[3];
-            NewPoseGet(DUBINS_L, gama, max_curv, start, inter_pose1);
-            NewPoseGet(DUBINS_S, Ls, max_curv, inter_pose1, inter_pose2);
-
-            // 坐标变换
-            double theta1 = mod2pi(atan2(goal[1] - inter_pose2[1], goal[0] - inter_pose2[0]));
-            double dist1 = hypot(goal[1] - inter_pose2[1], goal[0] - inter_pose2[0]) * max_curv;
-            double alpha1 = mod2pi(inter_pose2[2] - theta1);
-            double beta1 = mod2pi(goal[2] - theta1);
-
-            int Mode1[3], best_mode1[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-            double DubinsLength1[3], best_length1[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-
-            double cost = Best_Curve(alpha1, beta1, dist1, Mode1, DubinsLength1, best_length1, best_mode1);
-
-            if (fabs(gama + Ls + cost - best_cost - l) / max_curv <= 0.1)
-            {
-                // 生成最后的路径
-                int mode_v[5] = {DUBINS_L, DUBINS_S, best_mode1[0], best_mode1[1], best_mode1[2]};
-                // 要注意这里内插的长度是不算半径的！
-                double length_v[5] = {gama, Ls, best_length1[0], best_length1[1], best_length1[2]};
-                int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-                double sum_length = sum(length_v, mode_l);
-                printf("elongation length: %.5f\n", sum_length / max_curv);
-
-                // 内插路径点
-                int points_num = (int)(sum_length / max_curv / step) * 1.1;
-                double path_x[points_num], path_y[points_num], path_yaw[points_num];
-                memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-                memset(path_y, 0, sizeof(path_y));
-                memset(path_yaw, 0, sizeof(path_yaw));
-                path_yaw[0] = alpha;
-                InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-                // 转换坐标点
-                ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-                printf("Before elongation: %.5f\n", best_cost / max_curv);
-                return;
-            }
-            Ls += l / 20;
-        }
-        gama += 2 * M_PI / 180;
-    }
-    printf("can't elongation!\n");
-    double cost_copy = PathGen(start, goal, max_curv, step, filename);
-}
-
-/**
- * @brief o6类型路径增长
- * @author xzr 2025-02-19 
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param l 需要增长的路径
- * @param filename 要写入的文件名
-*/
-void elong_o6(double start[3], double goal[3], double max_curv, double step, double l, const char *filename)
-{
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    // 计算l1和l2
-    int mode_o6[3];
-    double length_o6[3];
-    double l1, l2;
-    double ls_LRL, ls_RLR;
-    LRL_GET2(alpha, beta, dist, mode_o6, length_o6);
-    ls_LRL = sum(length_o6, 3);
-    RLR_GET2(alpha, beta, dist, mode_o6, length_o6);
-    ls_RLR = sum(length_o6, 3);
-    l1 = ls_LRL > ls_RLR ? ls_LRL : ls_RLR;
-
-    int min_mode[3];
-    double min_length[3];
-    l2 = min_curv(start, goal, min_mode, min_length, max_curv);
-    
-    // 当增长长度在[lm, l1]之间，误差不超过0.5以内认为可以增长
-    if ((best_cost + l) / max_curv <= l1 / max_curv + 0.5)
-    {
-        if (l1 == ls_LRL)
-        {
-            // 寻找合适的gama
-            double gama = 0;
-            for (size_t i = 0; i < 90; i++)
-            {
-                // 世界坐标系
-                double inter_pose1[3];
-                NewPoseGet(DUBINS_L, gama, max_curv, start, inter_pose1);
-    
-                // 坐标变换
-                double theta1 = mod2pi(atan2(goal[1] - inter_pose1[1], goal[0] - inter_pose1[0]));
-                double dist1 = hypot(goal[1] - inter_pose1[1], goal[0] - inter_pose1[0]) * max_curv;
-                double alpha1 = mod2pi(inter_pose1[2] - theta1);
-                double beta1 = mod2pi(goal[2] - theta1);
-    
-                int Mode1[3], best_mode1[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-                double DubinsLength1[3], best_length1[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    
-                double cost = Best_Curve(alpha1, beta1, dist1, Mode1, DubinsLength1, best_length1, best_mode1);
-
-                if (fabs(gama + cost - best_cost - l) / max_curv <= 0.1)
-                {
-                    // 生成最后的路径
-                    int mode_v[4] = {DUBINS_L, best_mode1[0], best_mode1[1], best_mode1[2]};
-                    // 要注意这里内插的长度是不算半径的！
-                    double length_v[4] = {gama, best_length1[0], best_length1[1], best_length1[2]};
-                    int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-                    double sum_length = sum(length_v, mode_l);
-                    printf("elongation length: %.5f\n", sum_length / max_curv);
-
-                    // 内插路径点
-                    int points_num = (int)(sum_length / max_curv / step) * 1.1;
-                    double path_x[points_num], path_y[points_num], path_yaw[points_num];
-                    memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-                    memset(path_y, 0, sizeof(path_y));
-                    memset(path_yaw, 0, sizeof(path_yaw));
-                    path_yaw[0] = alpha;
-                    InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-                    // 转换坐标点
-                    ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-                    printf("Before elongation: %.5f\n", best_cost / max_curv);
-                    return;
+        if (target > lower) {
+            for (int i = 0; i < 3; ++i)
+                if (extend_semicircle(&seed,i,target-lower,path)) return 1;
+        } else {
+            int m[3];
+            double l[3], upper = -1;
+            CurveSolver short_ccc[] = {LRL_GET2,RLR_GET2};
+            for (int i = 0; i < 2; ++i) {
+                short_ccc[i](p->alpha,p->beta,p->distance,m,l);
+                if (l[0] >= 0) {
+                    double end = sum(l,3);
+                    if (fabs(target-end) <= 1e-12) {
+                        *path = (DubinsSegments){3,{m[0],m[1],m[2]},{l[0],l[1],l[2]}};
+                        return 1;
+                    }
+                    upper = fmax(upper,end);
                 }
-                gama += 1 * M_PI / 180; 
             }
-            printf("can't elongation!\n");
-            double cost_copy = PathGen(start, goal, max_curv, step, filename);
-            return;
-        }
-        else    // RLR
-        {
-            // 寻找合适的gama
-            double gama = 0;
-            for (size_t i = 0; i < 90; i++)
-            {
-                // 注意这里是世界坐标系
-                double inter_pose1[3];
-                NewPoseGet(DUBINS_R, gama, max_curv, start, inter_pose1);
-
-                // 坐标变换
-                double theta1 = mod2pi(atan2(goal[1] - inter_pose1[1], goal[0] - inter_pose1[0]));
-                double dist1 = hypot(goal[1] - inter_pose1[1], goal[0] - inter_pose1[0]) * max_curv;
-                double alpha1 = mod2pi(inter_pose1[2] - theta1);
-                double beta1 = mod2pi(goal[2] - theta1);
-
-                int Mode1[3], best_mode1[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-                double DubinsLength1[3], best_length1[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-
-                double cost = Best_Curve(alpha1, beta1, dist1, Mode1, DubinsLength1, best_length1, best_mode1);
-
-                if (fabs(gama + cost - best_cost - l) / max_curv <= 0.1)
-                {
-                    // 生成最后的路径
-                    int mode_v[4] = {DUBINS_R, best_mode1[0], best_mode1[1], best_mode1[2]};
-                    // 要注意这里内插的长度是不算半径的！
-                    double length_v[4] = {gama, best_length1[0], best_length1[1], best_length1[2]};
-                    int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-                    double sum_length = sum(length_v, mode_l);
-                    printf("elongation length: %.5f\n", sum_length / max_curv);
-
-                    // 内插路径点
-                    int points_num = (int)(sum_length / max_curv / step) * 1.1;
-                    double path_x[points_num], path_y[points_num], path_yaw[points_num];
-                    memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-                    memset(path_y, 0, sizeof(path_y));
-                    memset(path_yaw, 0, sizeof(path_yaw));
-                    path_yaw[0] = alpha;
-                    InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-                    // 转换坐标点
-                    ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-                    printf("Before elongation: %.5f\n", best_cost / max_curv);
-                    return;
-                }
-                gama += 1 * M_PI / 180;
-            }
-            printf("can't elongation!\n");
-            double cost_copy = PathGen(start, goal, max_curv, step, filename);
-            return;
+            if (target > upper) return 0;
         }
     }
-    // 当增长长度在[l2, ∞]之间，误差在0.5以内认为可以增长
-    else if ((best_cost + l) / max_curv >= l2 / max_curv - 0.5)
-    {
-        // CCC类型
-        if ((min_mode[0] == DUBINS_R && min_mode[1] == DUBINS_L && min_mode[2] == DUBINS_R) || 
-            (min_mode[0] == DUBINS_L && min_mode[1] == DUBINS_R && min_mode[2] == DUBINS_L))
-        {
-            int mode_v[7] = {min_mode[0], min_mode[1], DUBINS_S, min_mode[1], DUBINS_S, min_mode[1], min_mode[2]};
-            // 要注意这里内插的长度是不算半径的！
-            double length_v[7] = {min_length[0], (min_length[1] - M_PI) / 2, (best_cost + l - l2) / 2, M_PI, (best_cost + l - l2) / 2, (min_length[1] - M_PI) / 2, min_length[2]};
-            int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-            double sum_length = sum(length_v, mode_l);
-            printf("elongation length: %.5f\n", sum_length / max_curv);
-
-            // 内插路径点
-            int points_num = (int)(sum_length / max_curv / step) * 1.1;
-            double path_x[points_num], path_y[points_num], path_yaw[points_num];
-            memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-            memset(path_y, 0, sizeof(path_y));
-            memset(path_yaw, 0, sizeof(path_yaw));
-            path_yaw[0] = alpha;
-            InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-            // 转换坐标点
-            ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-            printf("Before elongation: %.5f\n", best_cost / max_curv);
-            return;
-        }
-        // CSC类型
-        else if ((min_mode[0] == DUBINS_R && min_mode[1] == DUBINS_S && min_mode[2] == DUBINS_L) || 
-                (min_mode[0] == DUBINS_L && min_mode[1] == DUBINS_S && min_mode[2] == DUBINS_R) || 
-                (min_mode[0] == DUBINS_L && min_mode[1] == DUBINS_S && min_mode[2] == DUBINS_L) ||
-                (min_mode[0] == DUBINS_R && min_mode[1] == DUBINS_S && min_mode[2] == DUBINS_R))
-        {
-            // 起始圆大于pi，与o1相同
-            if (min_length[0] >= M_PI)
-            {
-                int mode_v[6] = {min_mode[0], DUBINS_S, min_mode[0], DUBINS_S, min_mode[1], min_mode[2]};
-                // 要注意这里内插的长度是不算半径的！
-                double length_v[6] = {min_length[0] - M_PI, (best_cost + l - l2) / 2, M_PI, (best_cost + l - l2) / 2, min_length[1], min_length[2]};
-                int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-                double sum_length = sum(length_v, mode_l);
-                printf("elongation length: %.5f\n", sum_length / max_curv);
-
-                // 内插路径点
-                int points_num = (int)(sum_length / max_curv / step) * 1.1;
-                double path_x[points_num], path_y[points_num], path_yaw[points_num];
-                memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-                memset(path_y, 0, sizeof(path_y));
-                memset(path_yaw, 0, sizeof(path_yaw));
-                path_yaw[0] = alpha;
-                InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-    
-                // 转换坐标点
-                ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-                printf("Before elongation: %.5f\n", best_cost / max_curv);
-                return;
-            }
-            else    //结束圆大于pi，与o2相同
-            {
-                int mode_v[6] = {min_mode[0], min_mode[1], DUBINS_S, min_mode[2], DUBINS_S, min_mode[2]};
-                // 要注意这里内插的长度是不算半径的！
-                double length_v[6] = {min_length[0], min_length[1], (best_cost + l - l2) / 2, M_PI, (best_cost + l - l2) / 2, min_length[2] - M_PI};
-                int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-                double sum_length = sum(length_v, mode_l);
-                printf("elongation length: %.5f\n", sum_length / max_curv);
-
-                // 内插路径点
-                int points_num = (int)(sum_length / max_curv / step) * 1.1;
-                double path_x[points_num], path_y[points_num], path_yaw[points_num];
-                memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-                memset(path_y, 0, sizeof(path_y));
-                memset(path_yaw, 0, sizeof(path_yaw));
-                path_yaw[0] = alpha;
-                InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-    
-                // 转换坐标点
-                ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-                printf("Before elongation: %.5f\n", best_cost / max_curv);
-                return;
-            } 
-        }
-        // lm + 2*pi(起始圆先增加2pi)
-        else
-        {
-            int mode_v[7] = {min_mode[0], DUBINS_S, min_mode[0], DUBINS_S, min_mode[0], min_mode[1], min_mode[2]};
-            // 要注意这里内插的长度是不算半径的！
-            double length_v[7] = {M_PI / 4, (best_cost + l - l2) / 2, M_PI, (best_cost + l - l2) / 2, M_PI / 4 + min_length[0], min_length[1], min_length[2]};
-            int mode_l = sizeof(mode_v) / sizeof(mode_v[0]);
-            double sum_length = sum(length_v, mode_l);
-            printf("elongation length: %.5f\n", sum_length / max_curv);
-
-            // 内插路径点
-            int points_num = (int)(sum_length / max_curv / step) * 1.1;
-            double path_x[points_num], path_y[points_num], path_yaw[points_num];
-            memset(path_x, 0, sizeof(path_x)); // 对数组进行初始化
-            memset(path_y, 0, sizeof(path_y));
-            memset(path_yaw, 0, sizeof(path_yaw));
-            path_yaw[0] = alpha;
-            InterpPath(path_x, path_y, path_yaw, mode_v, mode_l, length_v, step, max_curv);
-
-            // 转换坐标点
-            ConvertToWorld(path_x, path_y, path_yaw, sx, sy, points_num, theta, best_cost, max_curv, filename);
-
-            printf("Before elongation: %.5f\n", best_cost / max_curv);
-        }
+    if (extra >= 2*M_PI) {
+        seed = p->shortest;
+        seed.length[0] += 2*M_PI;
+        return extend_semicircle(&seed,0,extra-2*M_PI,path);
     }
-    else
-    {
-        printf("There is no way to elongate!\n");
-        double cost_copy = PathGen(start, goal, max_curv, step, filename);
-    }
+    int turn = p->type == O4 ? DUBINS_R : DUBINS_L;
+    return extend_prefix(p,turn,target,path) || extend_prefix(p,2-turn,target,path);
 }
 
-/**
- * @brief dubins路径增长
- * @author xzr 2025-02-12 
- * @ref Elongation of curvature-bounded path
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param l 需要增长的长度(注意要除以半径r)
- * @param filename 要写入的文件名
-*/
-void Dubins_Elongation(double start[3], double goal[3], double max_curv, double step, double l, const char *filename)
+int Dubins_Elongation_Dir(double start[3], double goal[3], double curvature, double step,
+    double extra, const char *filename, int dir)
 {
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
-
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
-
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
-
-    // 判断增长的类型
-    int ElongFlag = INVALID;
-    ElongFlag = elong_judge(start, goal, max_curv);
-
-    // 根据不同的增长类型进行增长
-    if (ElongFlag == CCC)
-    {
-        elong_ccc(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O1)
-    {
-        elong_o1(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O2)
-    {
-        elong_o2(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O3)
-    {
-        elong_o3(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O4)
-    {
-        elong_o4(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O5)
-    {
-        elong_o5(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O6)
-    {
-        elong_o6(start, goal, max_curv, step, l, filename);
-        return;
-    } 
+    DubinsPlan p;
+    DubinsSegments path;
+    if (!isfinite(extra) || (dir != ELON_L && dir != ELON_R)) return 0;
+    if (extra <= 1e-9) return PathGen(start,goal,curvature,step,filename) != DBL_MAX;
+    return dubins_plan(start,goal,curvature,&p) && dubins_extend(&p,extra,dir,&path) &&
+           dubins_write(&p,&path,step,filename);
 }
 
-/**
- * @brief dubins路径增长(根据左右扩展空间大小进行增长)
- * @author xzr 2025-06-27
- * @ref Elongation of curvature-bounded path
- * @param start 出发点
- * @param goal 目标点
- * @param max_curv 最大曲率
- * @param step 步长
- * @param l 需要增长的长度(注意要除以半径r)
- * @param filename 要写入的文件名
- * @param elon_dir 增长方向
-*/
-void Dubins_Elongation_Dir(double start[3], double goal[3], double max_curv, double step, 
-                        double l, const char *filename, int elon_dir)
+int Dubins_Elongation(double start[3], double goal[3], double curvature, double step, double extra, const char *filename)
 {
-    double sx = start[0], sy = start[1], syaw = start[2];
-    double gx = goal[0], gy = goal[1], gyaw = goal[2];
+    return Dubins_Elongation_Dir(start,goal,curvature,step,extra,filename,ELON_L);
+}
 
-    // 坐标变换
-    gx -= sx;
-    gy -= sy;
-    double theta = mod2pi(atan2(gy, gx));
-    double dist = hypot(gx, gy) * max_curv;
-    double alpha = mod2pi(syaw - theta);
-    double beta = mod2pi(gyaw - theta);
+int elong_o3_dir(double start[3], double goal[3], double curvature, double step, double extra, const char *filename, int dir)
+{
+    return Dubins_Elongation_Dir(start,goal,curvature,step,extra,filename,dir);
+}
 
-    // 选择路径最短的类型
-    int Mode[3], best_mode[3] = {DUBINS_L, DUBINS_S, DUBINS_L};
-    double DubinsLength[3], best_length[3] = {DUBINS_NONE, DUBINS_NONE, DUBINS_NONE};
-    double best_cost = Best_Curve(alpha, beta, dist, Mode, DubinsLength, best_length, best_mode);
+int elong_o3(double start[3], double goal[3], double curvature, double step, double extra, const char *filename)
+{
+    return elong_o3_dir(start,goal,curvature,step,extra,filename,ELON_L);
+}
 
-    // 判断增长的类型
-    int ElongFlag = INVALID;
-    ElongFlag = elong_judge(start, goal, max_curv);
+int elong_ccc(double start[3], double goal[3], double curvature, double step, double extra, const char *filename)
+{
+    return Dubins_Elongation(start,goal,curvature,step,extra,filename);
+}
 
-    // 根据不同的增长类型进行增长
-    if (ElongFlag == CCC)
-    {
-        elong_ccc(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O1)
-    {
-        elong_o1(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O2)
-    {
-        elong_o2(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O3)
-    {
-        elong_o3_dir(start, goal, max_curv, step, l, filename, elon_dir);
-        return;
-    }
-    else if (ElongFlag == O4)
-    {
-        elong_o4(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O5)
-    {
-        elong_o5(start, goal, max_curv, step, l, filename);
-        return;
-    }
-    else if (ElongFlag == O6)
-    {
-        elong_o6(start, goal, max_curv, step, l, filename);
-        return;
-    } 
+int elong_o1(double start[3], double goal[3], double curvature, double step, double extra, const char *filename)
+{
+    return Dubins_Elongation(start,goal,curvature,step,extra,filename);
+}
+
+int elong_o2(double start[3], double goal[3], double curvature, double step, double extra, const char *filename)
+{
+    return Dubins_Elongation(start,goal,curvature,step,extra,filename);
+}
+
+int elong_o4(double start[3], double goal[3], double curvature, double step, double extra, const char *filename)
+{
+    return Dubins_Elongation(start,goal,curvature,step,extra,filename);
+}
+
+int elong_o5(double start[3], double goal[3], double curvature, double step, double extra, const char *filename)
+{
+    return Dubins_Elongation(start,goal,curvature,step,extra,filename);
+}
+
+int elong_o6(double start[3], double goal[3], double curvature, double step, double extra, const char *filename)
+{
+    return Dubins_Elongation(start,goal,curvature,step,extra,filename);
 }

@@ -1,7 +1,7 @@
 #include <rrt_planner.h>
-int main()
+int main(int argc, char **argv)
 {
-    srand(time(NULL)); // 让每次开始生成的随机点都不同
+    srand(argc > 1 ? (unsigned)strtoul(argv[1],NULL,10) : (unsigned)time(NULL)); // 让每次开始生成的随机点都不同
 
     // case A
     // Node start = {0, 0, NULL, 0}; // 起点
@@ -45,7 +45,7 @@ int main()
     // {
     //     int flag = 0;
     //     char filename[50]; 
-    //     sprintf(filename, "./output%d.txt", i);
+    //     sprintf(filename, "./output%d.txt", (int)i);
     //     // 找15次基本都能找到
     //     for (size_t j = 0; j < 15; j++)
     //     {
@@ -103,21 +103,31 @@ int main()
     int rang_width[2] = {10, 90};
     int length[2] = {10, 15};
     int width[2] = {10, 15};
-    double start_obs[2] = {start[0].x, start[0].y};
-    double goal_obs[2] = {goal[0].x, goal[0].y};
-    rand_gen_rec_obs(poly, num, dist, rang_length, rang_width, length, width, start_obs, goal_obs);
+    double avoid[6][2];
+    for (int i = 0; i < 3; ++i) {
+        avoid[2*i][0] = start[i].x;
+        avoid[2*i][1] = start[i].y;
+        avoid[2*i+1][0] = goal[i].x;
+        avoid[2*i+1][1] = goal[i].y;
+    }
+    int generated = 0;
+    for (int attempt = 0; attempt < 100 && generated != num; ++attempt)
+        generated = rand_gen_rec_obs_multi(poly,num,dist,rang_length,rang_width,length,width,avoid,6);
+    if (generated != num) return 1;
 
     // 输出障碍物
     FILE *file;
     file = fopen("./obs.txt", "w");
-    for (size_t i = 0; i < num; i++)
+    if (!file) return 1;
+    for (int i = 0; i < num; i++)
     {
-        for (size_t j = 0; j < 5; j++)
+        for (int j = 0; j < 5; j++)
         {
             fprintf(file, "%f %f\n", poly[i][j][0], poly[i][j][1]);
         }
     }
-    fclose(file);
+    if (ferror(file)) { fclose(file); return 1; }
+    if (fclose(file)) return 1;
 
     // // 读取障碍物
     // FILE *obs_file;
@@ -126,7 +136,7 @@ int main()
 
     // for (size_t i = 0; i < obs_num; i++)
     // {
-    //     for (size_t j = 0; j < 5; j++)
+    //     for (int j = 0; j < 5; j++)
     //     {
     //         fscanf(obs_file, "%lf %lf", &poly[i][j][0], &poly[i][j][1]);
     //     }
@@ -141,16 +151,15 @@ int main()
         double exp_right = 2; 
         int find_flag = 0;
         char filename[50]; 
-        sprintf(filename, "./output%d.txt", i);
+        sprintf(filename, "./output%d.txt", (int)i);
         // 找5次，找不到逐渐递减exp_left
-        for (size_t k = 0; k < (exp_left - exp_left_min); k++)
+        while (exp_left >= exp_left_min)
         {
             int flag = 0;
-            for (size_t j = 0; j < 5; j++)
+            for (int j = 0; j < 5; j++)
             {
-                srand(time(NULL)); // 让每次开始生成的随机点都不同
+
     
-                printf("The %d loop.", j);
                 // rrt(start, goal, poly, 3, seg_counts, exp);
                 // rrt_star(start[i], goal[i], poly, len, seg_counts, exp_left, filename, step, xa, xb, ya, yb)
                 // rrt_star_geo(start[i], goal[i], poly, len, seg_counts, exp_left, exp_right, filename, step, xa, xb, ya, yb, angle)
@@ -169,8 +178,8 @@ int main()
         }
         if (find_flag == 0)
         {
-            printf("Can't find path!\n");
-            break;
+            fprintf(stderr,"Path search failed\n");
+            return 1;
         }
     }
 

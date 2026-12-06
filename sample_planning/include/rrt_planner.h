@@ -45,7 +45,7 @@ typedef struct Node
  * @param xb 随机生成坐标x终点
  * @param ya 随机生成坐标y起点
  * @param yb 随机生成坐标y终点
- * @return 1:出界 0:没出界
+ * @return 1: 在边界内（含边界），0: 出界
 */
 int is_within_bounds(double x, double y, double xa, double xb, double ya, double yb);
 
@@ -90,7 +90,7 @@ Node steer(Node* nearest, Node target, double step, double xa, double xb, double
  * @param goal_node 目标节点
  * @param filename 要写入的文件名
 */
-void get_path(Node* goal_node, const char *filename);
+int get_path(Node* goal_node, const char *filename);
 
 /**
  * @brief rrt算法，将生成的路径输出到output.txt
@@ -120,7 +120,7 @@ int rrt(Node start, Node goal, double poly[][MAX_VERTICES][2], int shape_count, 
  * @param new_node 新生成的节点
  * @return 邻域内代价最小节点的指针
 */
-Node* nearest_in_neighborhood(Node* tree, int node_count, Node new_node);
+Node* nearest_in_neighborhood(Node* tree, int node_count, Node new_node, double poly[][MAX_VERTICES][2], int count, int edges[], double exp);
 
 /**
  * @brief 重新布线，更新邻域内节点的父节点和路径代价
@@ -175,7 +175,8 @@ int chk_angle_range(Node* near_node, Node* new_node, double angle);
  * @param angle 指定的角度范围
  * @return 邻域内代价最小节点且满足角度约束的指针
 */
-Node* nearest_in_neighborhood_angle(Node* tree, int node_count, Node new_node, double angle);
+Node* nearest_in_neighborhood_angle(Node* tree, int node_count, Node new_node, double angle,
+    double poly[][MAX_VERTICES][2], int count, int edges[], double left, double right);
 
 /**
  * @brief 重新布线，更新邻域内节点的父节点和路径代价，同时满足角度约束
@@ -189,12 +190,10 @@ Node* nearest_in_neighborhood_angle(Node* tree, int node_count, Node new_node, d
  * @param exp_left 左扩展系数
  * @param exp_right 右扩展系数
  * @param angle 指定的角度范围
- * @param goal 目标点
- * @param step 节点采样步长
 */
 void rewire_angle(Node* tree, int node_count, Node* new_node, 
     double poly[][MAX_VERTICES][2], int shape_count, int seg_counts[], 
-    double exp_left, double exp_right, double angle, Node goal, double step);
+    double exp_left, double exp_right, double angle);
 
 /**
  * @brief rrt*加上角度几何约束算法，将生成的路径输出到output.txt
@@ -217,5 +216,15 @@ void rewire_angle(Node* tree, int node_count, Node* new_node,
  */
 int rrt_star_geo(Node start, Node goal, double poly[][MAX_VERTICES][2], int shape_count, int seg_counts[],
     double exp_left, double exp_right, const char *filename, double step, int xa, int xb, int ya, int yb, double angle);
+
+/* On success the goal is the final node. Every parent points into the caller's
+   buffer. Capacity is 1..MAX_NODES. Zero means no complete path was found. */
+int rrt_build_tree(Node tree[], int capacity, Node start, Node goal, double poly[][MAX_VERTICES][2], int count, int edges[],
+    double left, double right, double step, int xa, int xb, int ya, int yb,
+    double angle, int optimize);
+
+int rrt_search(Node start, Node goal, double poly[][MAX_VERTICES][2], int count, int edges[],
+    double left, double right, const char *filename, double step, int xa, int xb, int ya, int yb,
+    double angle, int optimize);
 
 #endif

@@ -14,6 +14,9 @@
 * ********************************************************
 */
 #include <math_help.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 /**
  * @brief 对2pi进行模运算
@@ -23,7 +26,10 @@
 */
 double mod2pi(double theta)
 {
-    return theta - 2.0 * M_PI * floor(theta / M_PI / 2.0);
+    if (!isfinite(theta)) return NAN;
+    double angle = fmod(theta, 2 * M_PI);
+    if (angle < 0) angle += 2 * M_PI;
+    return angle >= 2 * M_PI || angle == 0 ? 0 : angle;
 }
 
 /**
@@ -34,11 +40,9 @@ double mod2pi(double theta)
 */
 double pi2pi(double theta)
 {
-    while (theta > M_PI)
-        theta -= 2.0 * M_PI;
-    while (theta < -M_PI)
-        theta += 2.0 * M_PI;
-    return theta;
+    if (!isfinite(theta)) return NAN;
+    double angle = remainder(theta, 2 * M_PI);
+    return angle <= -M_PI ? M_PI : angle;
 }
 
 /**
@@ -52,13 +56,11 @@ double pi2pi(double theta)
 */
 double* find(double* arr, int n, double target, int* len)
 {
-    int i;
-    for (i = 0; i < n; i++)
-    {
-        double* ptr = &arr[i];
-        if (fabs((arr[i]) - target) <= 1e-20)
-        {
-            *len = i;       // 传递数组长度
+    if (!arr || !len) return NULL;
+    *len = -1;
+    for (int i = 0; i < n; ++i) {
+        if (fabs(arr[i] - target) <= 1e-12) {
+            *len = i;
             return &arr[i];
         }
     }
@@ -77,36 +79,30 @@ double* find(double* arr, int n, double target, int* len)
 */
 void MatrixMulti(double* matrix1, double* matrix2, int matrix1_row, int matrix2_column, int same, double* result)
 {
-	
-    double a[matrix1_row][same], b[same][matrix2_column];
-    // 重新构造数组
-    for (int i = 0; i < matrix1_row; i++)
-    {
-        for (int j = 0; j < same; j++)
-           a[i][j] = *(matrix1 + i * same + j);
-    }
-
-    for (int i = 0; i < same; i++)
-    {
-        for (int j = 0; j < matrix2_column; j++)
-        {
-            b[i][j] = *(matrix2 + i * matrix2_column + j);
+    if (!matrix1 || !matrix2 || !result || matrix1_row <= 0 ||
+        matrix2_column <= 0 || same <= 0) return;
+    size_t rows = matrix1_row, cols = matrix2_column, inner = same;
+    if (rows > SIZE_MAX / sizeof(double) / cols ||
+        rows > SIZE_MAX / sizeof(double) / inner ||
+        inner > SIZE_MAX / sizeof(double) / cols) return;
+    size_t bytes = rows * cols * sizeof(double);
+    uintptr_t dst = (uintptr_t)result, a = (uintptr_t)matrix1, b = (uintptr_t)matrix2;
+    int overlap = (dst >= a ? dst - a < rows * inner * sizeof(double) : a - dst < bytes) ||
+                  (dst >= b ? dst - b < inner * cols * sizeof(double) : b - dst < bytes);
+    double *out = overlap ? malloc(bytes) : result;
+    if (!out) return;
+    for (size_t i = 0; i < rows; ++i) {
+        for (size_t j = 0; j < cols; ++j) {
+            double v = 0;
+            for (size_t k = 0; k < inner; ++k)
+                v += matrix1[i * inner + k] * matrix2[k * cols + j];
+            out[i * cols + j] = v;
         }
     }
-
-    // 矩阵相乘
-    for (int i = 0; i < matrix1_row; i++)
-	{
-		for (int j = 0; j < matrix2_column; j++)
-		{
-			*(result + i * matrix2_column + j) = 0;
-			for (int k = 0; k < same; k++)
-            {
-                *(result + i * matrix2_column + j) +=  a[i][k] * b[k][j];
-            }
-            // printf("%f\n", *(result + i * matrix2_column + j));
-		}
-	}
+    if (overlap) {
+        memcpy(result, out, bytes);
+        free(out);
+    }
 }
 
 /**
@@ -138,6 +134,10 @@ void compute_perpendicular_vector(double line[2][2], double per_vec[2])
 
     // 归一化处理
     double magnitude = hypot(per_vec[0], per_vec[1]);
+    if (magnitude < 1e-12) {
+        per_vec[0] = per_vec[1] = 0;
+        return;
+    }
     per_vec[0] = per_vec[0] / magnitude;
     per_vec[1] = per_vec[1] / magnitude;
 }
@@ -146,38 +146,32 @@ void compute_perpendicular_vector(double line[2][2], double per_vec[2])
  * @brief 将存储的坐标数组反过来
  * @author xzr 2025-01-16 
  * @param old 原来的文件
- * @param new 新存储的文件
+ * @param dst 新存储的文件
 */
-void reverse(FILE *old, FILE *new)
+int reverse(FILE *old, FILE *dst)
 {
-    int num = 1000;
-    Point points[num];
-    int count = 0;
-    
-    // 打开文件
-    if (old == NULL) 
-    {
-        printf("无法打开文件。\n");
-        return;
+    if (!old || !dst) return 0;
+    Point *points = NULL, pt = {0};
+    size_t capacity = 0, count = 0;
+    int fields;
+    while ((fields = fscanf(old, "%lf %lf", &pt.x, &pt.y)) == 2) {
+        if (count == capacity) {
+            if (capacity > SIZE_MAX / sizeof(Point) / 2) break;
+            size_t next = capacity ? 2 * capacity : 128;
+            Point *buffer = realloc(points, next * sizeof(*points));
+            if (!buffer) break;
+            points = buffer;
+            capacity = next;
+        }
+        points[count++] = pt;
     }
-
-    // 读取文件内容到数组
-    while (fscanf(old, "%lf %lf", &points[count].x, &points[count].y) == 2) 
-    {
-        count++;
-        if (count >= num) break; // 防止数组越界
+    int ok = fields == EOF && !ferror(old);
+    while (ok && count) {
+        pt = points[--count];
+        ok = fprintf(dst, "%.17g %.17g\n", pt.x, pt.y) >= 0;
     }
-    fclose(old);
-
-    if (new == NULL) 
-    {
-        printf("无法打开文件。\n");
-        return;
-    }
-    
-    for (int i = 0; i < count; i++)
-        fprintf(new, "%lf %lf\n", points[count - 1 - i].x, points[count - 1 - i].y);
-    fclose(new);
+    free(points);
+    return ok;
 }
 
 /**
@@ -204,7 +198,7 @@ void swap(double* a, double* b)
 double sum(double arry[], int n)
 {
     double arr_sum = 0;
-    for (size_t i = 0; i < n; i++)
+    for (int i = 0; i < n; i++)
     {
         arr_sum += arry[i];
     }
@@ -222,10 +216,42 @@ double cal_length(const double a[][3], const int len)
 {
     double length = 0;
     double temp = 0;
-    for (size_t i = 0; i < len; i++)
+    for (int i = 0; i < len; i++)
     {
         temp = hypot(a[i + 1][0] - a[i][0], a[i + 1][1] - a[i][1]);
         length += temp;
     }
     return length;
+}
+
+int read_points(const char *filename, int columns, double (**points)[3])
+{
+    if (!filename || !points || (columns != 2 && columns != 3)) return -1;
+    *points = NULL;
+    FILE *file = fopen(filename,"r");
+    if (!file) return -1;
+    int count = 0, capacity = 0, fields;
+    double row[3] = {0};
+    for (;;) {
+        fields = columns == 3 ? fscanf(file,"%lf %lf %lf",row,row+1,row+2) :
+                                fscanf(file,"%lf %lf",row,row+1);
+        if (fields != columns || !isfinite(row[0]) || !isfinite(row[1]) || !isfinite(row[2])) break;
+        if (count == capacity) {
+            if (capacity > INT_MAX/2) break;
+            int next = capacity ? 2*capacity : 128;
+            if ((size_t)next > SIZE_MAX/sizeof(**points)) break;
+            void *buffer = realloc(*points,(size_t)next*sizeof(**points));
+            if (!buffer) break;
+            *points = buffer;
+            capacity = next;
+        }
+        memcpy((*points)[count++],row,sizeof(row));
+    }
+    int valid = fields == EOF && !ferror(file);
+    if (fclose(file) || !valid) {
+        free(*points);
+        *points = NULL;
+        return -1;
+    }
+    return count;
 }

@@ -51,70 +51,43 @@ void gen_rec_obs(double obs[][2], double length, double width, double centre[2])
  * @param start 起始点坐标
  * @param goal 目标点坐标
 */
-void rand_gen_rec_obs(double obs[][MAX_VERTICES][2], int num, double dist, int rang_length[], int rang_width[], 
-                        int length[], int width[], double start[2], double goal[2])
+static double sample_range(const int range[])
 {
-    // 随机生成矩形中心
-    double centre[num][2], rec_length[num], rec_width[num];
+    return range[0] + ((double)range[1] - range[0]) * rand() / RAND_MAX;
+}
+
+int rand_gen_rec_obs_multi(double obs[][MAX_VERTICES][2], int num, double dist,
+    const int xr[], const int yr[], const int lengths[], const int widths[],
+    const double avoid[][2], int avoid_count)
+{
+    if (!obs || num < 0 || !xr || !yr || !lengths || !widths || avoid_count < 0 ||
+        (avoid_count && !avoid) || !(dist >= 0) || xr[0] > xr[1] || yr[0] > yr[1] ||
+        lengths[0] <= 0 || lengths[0] > lengths[1] || widths[0] <= 0 || widths[0] > widths[1])
+        return -1;
     int count = 0;
-    int i = 0;
-    while (i < num)
-    {
-        centre[i][0] = (double)(rand() % (rang_length[1] - rang_length[0] + 1) + rang_length[0]);
-        centre[i][1] = (double)(rand() % (rang_width[1] - rang_width[0] + 1) + rang_width[0]);
-        rec_length[i] = (double)(rand() % (length[1] - length[0] + 1) + length[0]);
-        rec_width[i] = (double)(rand() % (width[1] - width[0] + 1) + width[0]);
-
-        // 检测顶点是否都在指定范围内
-        gen_rec_obs(obs[i], rec_length[i], rec_width[i], centre[i]);
-        double rang_flag = 0;
-        for (size_t j = 0; j < 4; j++)
-        {
-            if (obs[i][j][0] < rang_length[0] || obs[i][j][0] > rang_length[1] ||
-                obs[i][j][1] < rang_width[0] || obs[i][j][1] > rang_width[1])
-            {
-                rang_flag = 1;
-                break;
-            }
-        }
-        // 如果超出范围则重新生成
-        if (rang_flag == 1)
-            continue;
-
-        // 检测起始点和目标点是否包含进障碍物
-        double contain_flag = 0;
-        if (obs[i][0][0] <= start[0] && start[0] <= obs[i][0][0] + rec_length[i] &&
-            obs[i][0][1] <= start[1] && start[1] <= obs[i][0][1] + rec_width[i])
-        {
-            contain_flag = 1;
-            break;
-        }
-        else if (obs[i][0][0] <= goal[0] && goal[0] <= obs[i][0][0] + rec_length[i] &&
-                 obs[i][0][1] <= goal[1] && goal[1] <= obs[i][0][1] + rec_width[i])
-        {
-            contain_flag = 1;
-            break;
-        }
-        // 如果包含则重新生成
-        if (contain_flag == 1)
-            continue;
-
-        // 检测当前生成的障碍物与之前的障碍物距离是否足够
-        double dist_flag = 0;
-        for (size_t j = 0; j < count; j++)
-        {   
-            if (hypot(centre[i][0] - centre[j][0], centre[i][1]- centre[j][1]) < dist)
-            {
-                dist_flag = 1;
-                break;
-            }
-        }
-
-        // 如果距离不够则重新生成
-        if (dist_flag == 1)
-            continue;
-
-        count++;
-        i++;
+    for (long long tries = 0; count < num && tries < 2000LL * num; ++tries) {
+        double center[2] = {sample_range(xr),sample_range(yr)};
+        double candidate[5][2];
+        gen_rec_obs(candidate,sample_range(lengths),sample_range(widths),center);
+        if (candidate[0][0] < xr[0] || candidate[2][0] > xr[1] ||
+            candidate[0][1] < yr[0] || candidate[2][1] > yr[1]) continue;
+        int reject = 0;
+        for (int j = 0; j < avoid_count && !reject; ++j)
+            reject = avoid[j][0] >= candidate[0][0] && avoid[j][0] <= candidate[2][0] &&
+                     avoid[j][1] >= candidate[0][1] && avoid[j][1] <= candidate[2][1];
+        for (int j = 0; j < count && !reject; ++j)
+            reject = hypot(center[0] - (obs[j][0][0]+obs[j][2][0])/2,
+                           center[1] - (obs[j][0][1]+obs[j][2][1])/2) < dist;
+        if (reject) continue;
+        memcpy(obs[count++], candidate, sizeof(candidate));
     }
+    return count;
+}
+
+int rand_gen_rec_obs(double obs[][MAX_VERTICES][2], int num, double dist, int xr[], int yr[],
+    int lengths[], int widths[], double start[2], double goal[2])
+{
+    if (!start || !goal) return -1;
+    double avoid[2][2] = {{start[0],start[1]},{goal[0],goal[1]}};
+    return rand_gen_rec_obs_multi(obs,num,dist,xr,yr,lengths,widths,avoid,2);
 }

@@ -24,30 +24,27 @@
  * @param num 总路径点数
  * @param r 安全半径
 */
-void chk_safe_cross(double points1[][3], double points2[][3], int num, double r)
+int chk_safe_cross_to(double a[][3], double b[][3], int n, double r, const char *filename)
 {
-    FILE *file;
-    file = fopen("../bin/cross_point.txt", "a"); // 打开文件用于写内容
-
-    double dist = DBL_MAX;
-    int flag = 0;
-    for (size_t i = 0; i < num; i++)
-    {
-        dist = hypot(points1[i][0] - points2[i][0], points1[i][1] - points2[i][1]);
-        if (dist <= r)
-        {
-            fprintf(file, "%f %f %f  %f %f %f\n", points1[i][0], points1[i][1], points1[i][2], points2[i][0], points2[i][1], points2[i][2]); // 写入文件
-            flag++;
+    if (n < 0 || !(r >= 0) || (n && (!a || !b))) return -1;
+    FILE *out = filename ? fopen(filename,"a") : NULL;
+    if (filename && !out) return -1;
+    int count = 0;
+    for (int i = 0; i < n; ++i) {
+        if (hypot(a[i][0]-b[i][0], a[i][1]-b[i][1]) <= r) {
+            ++count;
+            if (out && fprintf(out,"%.17g %.17g %.17g  %.17g %.17g %.17g\n",
+                a[i][0],a[i][1],a[i][2],b[i][0],b[i][1],b[i][2]) < 0) {
+                count = -1;
+                break;
+            }
         }
     }
-    if (flag > 0)
-    {
-        printf("There are %d cross points!\n", flag);
-    }
-    else
-    {
-        printf("There is no cross point!\n");
-    }
-    fclose(file);
+    if (out && fclose(out)) return -1;
+    return count;
 }
 
+int chk_safe_cross(double a[][3], double b[][3], int n, double r)
+{
+    return chk_safe_cross_to(a,b,n,r,NULL);
+}

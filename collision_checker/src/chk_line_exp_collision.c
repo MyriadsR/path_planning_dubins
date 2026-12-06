@@ -16,271 +16,99 @@
 
 #include <chk_collision.h>
 
-/**
- * @brief 线段与多边形线段碰撞检测
- * @author xzr 2025-01-12 
- * @param line 待检测的线段
- * @param crnt_poly 多边形的各个顶点
- * @param seg_count 多边形的边数，不是封闭的，即crnt_poly - 1
- * @return TRUE(1) or FALSE(0)
-*/
-int chk_line_collision(double line[2][2], double crnt_poly[][2], int seg_count)
+static int orientation(const double a[2], const double b[2], const double p[2])
 {
-    double dA[2], dB[seg_count][2], dAdB[seg_count][2];
-    double det_AB[seg_count], ua[seg_count], ub[seg_count];
+    double u = (b[0] - a[0]) * (p[1] - a[1]);
+    double v = (b[1] - a[1]) * (p[0] - a[0]);
+    double tol = 16 * DBL_EPSILON * (fabs(u) + fabs(v));
+    return (u - v > tol) - (v - u > tol);
+}
 
-    // 创建线段方向向量
-    dA[0] = line[1][0] - line[0][0];     
-    dA[1] = line[1][1] - line[0][1];
+static int between(double x, double a, double b)
+{
+    double tol = 16 * DBL_EPSILON * fmax(1, fmax(fabs(a), fabs(b)));
+    return x >= fmin(a,b) - tol && x <= fmax(a,b) + tol;
+}
 
-    // 创建多边形边的方向向量
-    for (size_t i = 0; i < seg_count; i++)
-    {
-        dB[i][0] = crnt_poly[i+1][0] - crnt_poly[i][0];
-        dB[i][1] = crnt_poly[i+1][1] - crnt_poly[i][1];
+static int in_box(const double a[2], const double b[2], const double p[2])
+{
+    return between(p[0], a[0], b[0]) && between(p[1], a[1], b[1]);
+}
+
+static int intersects(const double a[2], const double b[2], const double c[2], const double d[2])
+{
+    int ac = orientation(a,b,c), ad = orientation(a,b,d);
+    int ca = orientation(c,d,a), cb = orientation(c,d,b);
+    return (ac * ad < 0 && ca * cb < 0) ||
+        (!ac && in_box(a,b,c)) || (!ad && in_box(a,b,d)) ||
+        (!ca && in_box(c,d,a)) || (!cb && in_box(c,d,b));
+}
+
+int chk_line_collision(double line[2][2], double poly[][2], int n)
+{
+    if (!poly || !line || n < 1) return 1;
+    int inside = 0;
+    for (int i = 0; i < n; ++i) {
+        const double *a = poly[i], *b = poly[i+1], *p = line[0];
+        if (intersects(line[0], line[1], a, b)) return 1;
+        if ((a[1] > p[1]) != (b[1] > p[1]) &&
+            orientation(a,b,p) == (b[1] > a[1] ? 1 : -1)) inside ^= 1;
     }
+    return n >= 3 && inside && poly[0][0] == poly[n][0] && poly[0][1] == poly[n][1];
+}
 
-    // 创建多边形各点到线段起始点的方向向量
-    for (size_t i = 0; i < seg_count; i++)
-    {
-        dAdB[i][0] = line[0][0] - crnt_poly[i][0];
-        dAdB[i][1] = line[0][1] - crnt_poly[i][1];
+int chk_LR_line_exp_collision(double line[2][2], double poly[][MAX_VERTICES][2],
+    int count, int edges[], double left, double right)
+{
+    if (!line || count < 0 || (count && (!poly || !edges)) ||
+        !(left >= 0 && right >= 0) || !isfinite(left + right)) return 1;
+    double dx = line[1][0] - line[0][0], dy = line[1][1] - line[0][1];
+    double length = hypot(dx,dy);
+    double nx = length ? -dy / length : 0, ny = length ? dx / length : 0;
+    double box[5][2];
+    for (int i = 0; i < 4; ++i) {
+        int endpoint = i == 1 || i == 2;
+        double offset = i < 2 ? left : -right;
+        box[i][0] = line[endpoint][0] + offset * nx;
+        box[i][1] = line[endpoint][1] + offset * ny;
     }
-    
-    double temp1 = 0;
-    // 计算A和B向量行列式
-    for (size_t i = 0; i < seg_count; i++)
-    {
-        det(dA, dB[i], &det_AB[i]);
-        temp1 += abs(det_AB[i]);
-    }
-
-    // 线段与所有多边形的边平行，即接近于0，考虑计算误差
-    if (temp1 < 1e-9)
-        return 0;
-    
-
-    // 参数化直线方程
-    for (size_t i = 0; i < seg_count; i++)
-    {
-        det(dB[i], dAdB[i], &ua[i]);
-        det(dA, dAdB[i], &ub[i]);
-        ua[i] /= det_AB[i];
-        ub[i] /= det_AB[i];
-
-        // 如果满足条件则说明相交
-        if (ua[i] >= 0 && ua[i] <= 1 && ub[i] >= 0 && ub[i] <= 1)
-            return 1;
+    memcpy(box[4], box[0], sizeof(box[0]));
+    for (int i = 0; i < count; ++i) {
+        if (edges[i] < 1 || edges[i] >= MAX_VERTICES) return 1;
+        if (!(left + right) || !length) {
+            if (chk_line_collision(line, poly[i], edges[i])) return 1;
+        } else {
+            for (int j = 0; j < 4; ++j)
+                if (chk_line_collision(&box[j], poly[i], edges[i])) return 1;
+            if (chk_line_collision(poly[i], box, 4)) return 1;
+        }
     }
     return 0;
 }
 
-/**
- * @brief 检测多个多边形与扩展后直线的碰撞
- * @author xzr 2025-01-13 
- * @param line 待检测的直线
- * @param poly 多个多边形集合，是三维矩阵，1:个数，2:顶点数+1，3:坐标维数
- * @param shape_count 多边形的个数
- * @param seg_counts 多边形边数的集合
- * @param exp 扩展系数
- * @return TRUE(1) or FALSE(0)
-*/
-int chk_line_exp_collision(double line[2][2], double poly[][MAX_VERTICES][2], int shape_count, int seg_counts[], double exp) 
+int chk_line_exp_collision(double line[2][2], double poly[][MAX_VERTICES][2],
+    int count, int edges[], double exp)
 {
-    double per_vec[2];
-    double left_line[2][2], right_line[2][2];
-    double exp_copy = 0;
-
-    // 计算直线垂直向量
-    compute_perpendicular_vector(line, per_vec);
-
-    for (size_t j = 0; j < (int)(exp / 0.5) + 1; j++)
-    {
-        // 计算扩展后的直线
-        for (int i = 0; i < 2; i++)
-        {
-            left_line[i][0] = line[i][0] - per_vec[0] * exp_copy;
-            left_line[i][1] = line[i][1] - per_vec[1] * exp_copy;
-
-            right_line[i][0] = line[i][0] + per_vec[0] * exp_copy;
-            right_line[i][1] = line[i][1] + per_vec[1] * exp_copy;
-        }
-
-        // 对每个多边形进行碰撞检测
-        for (int i = 0; i < shape_count; i++)
-        {
-            double(*crnt_poly)[2] = poly[i];
-            int seg_count = seg_counts[i];
-
-            printf("left_line:%d\n", chk_line_collision(left_line, crnt_poly, seg_count));
-            printf("right_line:%d\n", chk_line_collision(right_line, crnt_poly, seg_count));
-
-            if (chk_line_collision(left_line, crnt_poly, seg_count) || chk_line_collision(right_line, crnt_poly, seg_count))
-            {
-                return 1;
-            }
-        }
-        exp_copy += 0.5;
-    }
-    return 0;
+    return chk_LR_line_exp_collision(line, poly, count, edges, exp, exp);
 }
 
-/**
- * @brief 检测多个多边形与左右不同扩展直线的碰撞
- * @author xzr 2025-03-06 
- * @param line 待检测的直线
- * @param poly 多个多边形集合，是三维矩阵，1:个数，2:顶点数+1，3:坐标维数
- * @param shape_count 多边形的个数
- * @param seg_counts 多边形边数的集合
- * @param exp_left 左扩展系数
- * @param exp_right 右扩展系数
- * @return TRUE(1) or FALSE(0)
-*/
-int chk_LR_line_exp_collision(double line[2][2], double poly[][MAX_VERTICES][2], int shape_count, int seg_counts[], double exp_left, double exp_right) 
+static double clearance(double line[2][2], double poly[][MAX_VERTICES][2],
+    int count, int edges[], double limit, int side)
 {
-    double per_vec[2];
-    double left_line[2][2], right_line[2][2];
-    double exp_l = 0, exp_r = 0;
-
-    // 计算直线垂直向量
-    compute_perpendicular_vector(line, per_vec);
-
-    // 先检测左边
-    for (size_t j = 0; j < (int)(exp_left / 0.5) + 1; j++)
-    {
-        // 计算扩展后的直线
-        for (int i = 0; i < 2; i++)
-        {
-            left_line[i][0] = line[i][0] - per_vec[0] * exp_l;
-            left_line[i][1] = line[i][1] - per_vec[1] * exp_l;
-        }
-
-        // 对每个多边形进行碰撞检测
-        for (int i = 0; i < shape_count; i++)
-        {
-            double(*crnt_poly)[2] = poly[i];
-            int seg_count = seg_counts[i];
-
-            printf("left_line:%d\n", chk_line_collision(left_line, crnt_poly, seg_count));
-
-            if (chk_line_collision(left_line, crnt_poly, seg_count))
-            {
-                return 1;
-            }
-        }
-        exp_l += 0.5;
+    double low = 0, high = limit;
+    for (int i = 0; i <= 42; ++i) {
+        double mid = i ? (low + high) / 2 : high;
+        if (chk_LR_line_exp_collision(line, poly, count, edges,
+                side == ELON_L ? mid : 0, side == ELON_R ? mid : 0)) high = mid;
+        else if (!i) return limit;
+        else low = mid;
     }
-
-    // 检测右边
-    for (size_t j = 0; j < (int)(exp_right / 0.5) + 1; j++)
-    {
-        // 计算扩展后的直线
-        for (int i = 0; i < 2; i++)
-        {
-            right_line[i][0] = line[i][0] + per_vec[0] * exp_r;
-            right_line[i][1] = line[i][1] + per_vec[1] * exp_r;
-        }
-
-        // 对每个多边形进行碰撞检测
-        for (int i = 0; i < shape_count; i++)
-        {
-            double(*crnt_poly)[2] = poly[i];
-            int seg_count = seg_counts[i];
-
-            printf("right_line:%d\n", chk_line_collision(right_line, crnt_poly, seg_count));
-
-            if (chk_line_collision(right_line, crnt_poly, seg_count))
-            {
-                return 1;
-            }
-        }
-        exp_r += 0.5;
-    }
-    return 0;
+    return low;
 }
 
-/**
- * @brief 判断直线增长方向
- * @author xzr 2025-06-26
- * @param line 待检测的直线
- * @param poly 多个多边形集合
- * @param shape_count 多边形的个数
- * @param seg_counts 多边形边数的集合
- * @param exp_max 最大扩展系数
- * @return ELON_L(0) or ELON_R(1)
- */
-int judge_elong_dir(double line[2][2], double poly[][MAX_VERTICES][2], int shape_count, int seg_counts[], double exp_max)
+int judge_elong_dir(double line[2][2], double poly[][MAX_VERTICES][2],
+    int count, int edges[], double limit)
 {
-    double per_vec[2];
-    double left_line[2][2], right_line[2][2];
-    double exp_l = 0, exp_r = 0;
-    int collision_flag_l = 0;
-    int collision_flag_r = 0;
-    int elong_flag = 2;
-
-    // 计算直线垂直向量
-    compute_perpendicular_vector(line, per_vec);
-
-    // 先检测左边
-    for (size_t j = 0; j < (int)(exp_max / 0.5) + 1; j++)
-    {
-        // 计算扩展后的直线
-        for (int i = 0; i < 2; i++)
-        {
-            left_line[i][0] = line[i][0] - per_vec[0] * exp_l;
-            left_line[i][1] = line[i][1] - per_vec[1] * exp_l;
-        }
-
-        // 对每个多边形进行碰撞检测
-        for (int i = 0; i < shape_count; i++)
-        {
-            double (*crnt_poly)[2] = poly[i];
-            int seg_count = seg_counts[i];
-
-            printf("left_line:%d\n", chk_line_collision(left_line, crnt_poly, seg_count));
-
-            if (chk_line_collision(left_line, crnt_poly, seg_count))
-            {
-                collision_flag_l = 1;
-                break;
-            }
-        }
-        if (collision_flag_l)
-            break;
-        exp_l += 0.5;
-    }
-
-    // 检测右边
-    for (size_t j = 0; j < (int)(exp_max / 0.5) + 1; j++)
-    {
-        // 计算扩展后的直线
-        for (int i = 0; i < 2; i++)
-        {
-            right_line[i][0] = line[i][0] + per_vec[0] * exp_r;
-            right_line[i][1] = line[i][1] + per_vec[1] * exp_r;
-        }
-
-        // 对每个多边形进行碰撞检测
-        for (int i = 0; i < shape_count; i++)
-        {
-            double (*crnt_poly)[2] = poly[i];
-            int seg_count = seg_counts[i];
-
-            printf("right_line:%d\n", chk_line_collision(right_line, crnt_poly, seg_count));
-
-            if (chk_line_collision(right_line, crnt_poly, seg_count))
-            {
-                collision_flag_r = 1;
-                break;
-            }
-        }
-        if (collision_flag_r)
-            break;
-        exp_r += 0.5;
-    }
-
-    // 比较两边扩展系数大小来决定向增长方向，如果最大扩展系数下都没有发生碰撞则向左增长
-    elong_flag =  exp_l >= exp_r ? ELON_L : ELON_R;
-    
-    return elong_flag;
+    return clearance(line,poly,count,edges,limit,ELON_L) >=
+           clearance(line,poly,count,edges,limit,ELON_R) ? ELON_L : ELON_R;
 }
